@@ -1,0 +1,43 @@
+# CI: en cada push a main y en cada pull request
+#  1) pruebas del núcleo HART en PC + el sketch compilado contra las macros de Arduino
+#  2) compilación real del sketch para ESP32 con arduino-cli
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    name: Pruebas en PC (make test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Núcleo HART + sketch_check
+        run: make -C tests test
+
+  firmware:
+    name: Compila para ESP32
+    runs-on: ubuntu-latest
+    env:
+      ARDUINO_CLI_VERSION: "1.6.0"
+      ESP32_CORE: "esp32:esp32@3.3.13"
+      ESP32_URL: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    steps:
+      - uses: actions/checkout@v5
+      - name: Instala arduino-cli
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR="$HOME/bin" sh -s "$ARDUINO_CLI_VERSION"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - name: Instala el core del ESP32
+        run: |
+          arduino-cli core update-index --additional-urls "$ESP32_URL"
+          arduino-cli core install "$ESP32_CORE" --additional-urls "$ESP32_URL"
+      - name: Compila firmware/hart_diy
+        run: arduino-cli compile --fqbn esp32:esp32:esp32 --additional-urls "$ESP32_URL" firmware/hart_diy

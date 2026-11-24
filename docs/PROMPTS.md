@@ -2,8 +2,9 @@
 
 ## Cómo arrancar
 
-1. Descomprime el proyecto, por ejemplo en `C:\proyectos\hart-diy-esp32`.
-2. Abre una terminal en esa carpeta y ejecuta `claude`.
+1. Clona el repositorio, por ejemplo en `C:\proyectos`:
+   `git clone https://github.com/manuel836/hart-diy-esp32.git`
+2. Abre una terminal en la carpeta `hart-diy-esp32` y ejecuta `claude`.
 3. Claude Code lee `CLAUDE.md` automáticamente. Pega el **prompt inicial**.
 4. Conecta el ESP32 por USB (fuera de la placa para la Fase 0) y ten a la mano el
    número de puerto COM (Administrador de dispositivos → Puertos).

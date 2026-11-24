@@ -92,7 +92,7 @@ del DCS; en los demás la pone la placa (R22 + R23 = 250 Ω).
 1. Tarjeta de **147.3 × 116.8 mm**: compra baquelita de **15 × 15 cm** (o 15 × 20 cm).
 2. Imprime la página de cobre del PDF **a tamaño real (100 %, sin "ajustar a página")**
    con impresora **láser**, o saca una **fotocopia láser** en papel couché/fotográfico.
-   Una impresora de inyección de tinta (como la Epson L3150) no sirve para planchar:
+   Una impresora de inyección de tinta no sirve para planchar:
    imprime el PDF en papel normal y llévalo a una copiadora láser.
 3. Verifica con regla la barra de escala de 50 mm y el tamaño de la tarjeta.
 4. **No espejes** la impresión: el texto "HART DIY v2.0" se ve al revés en el papel y

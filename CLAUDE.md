@@ -21,8 +21,12 @@ Un comunicador HART de bolsillo hecho en casa, en **una sola placa de baquelita*
   la placa alimenta. Entrada para fuente externa (OR de diodos).
 - **Medición** con ADS1115: mA del lazo (shunt de 10 Ω) y voltaje en bornes
   (divisores de 4.7 MΩ). Sirve para el enclavamiento y para el ajuste 4-20 mA.
-- El usuario es **técnico instrumentista**: domina lazos 4-20 mA, transmisores,
-  DCS/PLC. Programa ESP32 en el **Arduino IDE**. No le expliques qué es un lazo.
+- Quien mantiene el proyecto es **técnico instrumentista**: domina lazos 4-20 mA,
+  transmisores, DCS/PLC. Programa ESP32 en el **Arduino IDE**. No le expliques qué es
+  un lazo.
+- Repositorio público en GitHub (`manuel836/hart-diy-esp32`, licencia MIT). Trabaja en
+  una rama y abre *pull request* hacia `main`; el CI (`.github/workflows/ci.yml`) corre
+  `make test` y compila el sketch para ESP32 con arduino-cli.
 
 Modos de conexión (ver docs/hardware.md):
 
