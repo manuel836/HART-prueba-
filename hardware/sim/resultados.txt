@@ -1,0 +1,48 @@
+== Punto de operacion (elevador 24.0 V; Q1 beta 60 y beta 20 = peor caso)
+   I tx   |  V bornes  | Vce Q1 | P Q1   | I shunt | V ADS (AIN3-AIN2)
+    3.6 mA |  21.45 V  |  0.76 V |    3 mW |  3.600 mA |  446.8 mV   [TIP31C_TIP]
+    4.0 mA |  21.31 V  |  0.78 V |    3 mW |  4.000 mA |  443.9 mV   [TIP31C_TIP]
+   12.0 mA |  18.58 V  |  1.23 V |   15 mW | 12.000 mA |  387.2 mV   [TIP31C_TIP]
+   20.0 mA |  15.92 V  |  1.67 V |   33 mW | 20.000 mA |  331.7 mV   [TIP31C_TIP]
+   21.0 mA |  15.59 V  |  1.73 V |   36 mW | 21.000 mA |  324.8 mV   [TIP31C_TIP]
+   22.5 mA |  15.09 V  |  1.82 V |   41 mW | 22.500 mA |  314.3 mV   [TIP31C_TIP]
+    3.6 mA |  21.09 V  |  1.12 V |    4 mW |  3.600 mA |  439.3 mV   [TIP31C_BAJO]
+    4.0 mA |  20.91 V  |  1.18 V |    5 mW |  4.000 mA |  435.6 mV   [TIP31C_BAJO]
+   12.0 mA |  17.40 V  |  2.42 V |   29 mW | 12.000 mA |  362.5 mV   [TIP31C_BAJO]
+   20.0 mA |  13.97 V  |  3.62 V |   72 mW | 20.000 mA |  291.1 mV   [TIP31C_BAJO]
+   21.0 mA |  13.54 V  |  3.77 V |   79 mW | 21.000 mA |  282.2 mV   [TIP31C_BAJO]
+   22.5 mA |  12.90 V  |  4.00 V |   90 mW | 22.500 mA |  268.7 mV   [TIP31C_BAJO]
+
+== Corto circuito (limitador)
+  corto LAZO+ a LAZO-   con elevador 24 V       : I =  30.7 mA, Vce = 13.72 V, P(Q1) = 0.42 W
+  corto LAZO+ a LAZO-   con fuente externa 30 V : I =  31.1 mA, Vce = 18.51 V, P(Q1) = 0.58 W
+  corto LAZO+ a COM     con elevador 24 V       : I =  30.7 mA, Vce = 14.04 V, P(Q1) = 0.43 W
+  corto LAZO+ a COM     con fuente externa 30 V : I =  31.1 mA, Vce = 18.85 V, P(Q1) = 0.59 W
+  corto JP2 puesto + K1 con elevador 24 V       : I =  31.4 mA, Vce = 21.90 V, P(Q1) = 0.69 W
+  corto JP2 puesto + K1 con fuente externa 30 V : I =  31.7 mA, Vce = 27.17 V, P(Q1) = 0.86 W
+
+== Rechazo del rizo del elevador hasta los bornes (dB)
+    100 Hz:   -36.2 dB
+    1k2 Hz:   -56.0 dB
+    2k2 Hz:   -59.7 dB
+    10k Hz:   -64.2 dB
+   100k Hz:   -64.7 dB
+    1m2 Hz:   -66.1 dB
+
+== Impedancia del lazo vista por el transmisor: 295 ohm a 1200 Hz, 295 ohm a 2200 Hz
+   -> senal HART del transmisor (1 mA pp): 295..295 mVpp (norma: 120 mVpp minimo detectable)
+
+== Corto repentino a tierra con 12 mA circulando: pico 33 mA, a 1 ms 32.1 mA, a 20 ms 31.7 mA
+
+== Ruta HART completa (AC): topologia v2 final
+   modo          | Z lazo 1k2/2k2 (ohm) | RX en ADC por 1 mApp | TX en bornes por 1 Vpp en TXA
+   LAZO          |    247 /    246      |   655 /   628 mVpp   |   348 /   353 mVpp
+   ALIMENTAR     |    290 /    290      |   750 /   720 mVpp   |   443 /   445 mVpp
+   CUATRO_HILOS  |    247 /    246      |   659 /   632 mVpp   |   411 /   413 mVpp
+   Norma HART: carga del lazo 230..1100 ohm; detectar >= 120 mVpp; con TX ~1.2 Vpp en TXA
+
+-- referencia: topologia anterior descartada (250 ohm del lado LAZO-) --
+   LAZO          |    247 /    246      |   655 /   628 mVpp   |   348 /   353 mVpp
+   ALIMENTAR     |    125 /    119      |   121 /   116 mVpp   |   112 /   114 mVpp
+   CUATRO_HILOS  |  17199 /  16571      | 45970 / 42504 mVpp   |   988 /   988 mVpp
+   Norma HART: carga del lazo 230..1100 ohm; detectar >= 120 mVpp; con TX ~1.2 Vpp en TXA

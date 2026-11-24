@@ -1,0 +1,80 @@
+Referencia,Valor,Huella,Descripción
+J1,LAZO,bornera 5.08 mm,Bornera de tornillo 2 polos paso 5.08 mm (LAZO+ / LAZO-)
+J3,FUENTE,bornera 5.08 mm,Bornera de tornillo 2 polos paso 5.08 mm (FUENTE EXT + / COM)
+R1,100,"axial 0.4""",Resistencia 100 Ω 1/4 W 1 % película metálica
+R2,100,"axial 0.4""",Resistencia 100 Ω 1/4 W 1 % película metálica
+C1,2.2uF 100V,radial 10 o 15 mm,Capacitor de poliéster 2.2 µF ≥100 V (paso 10 o 15 mm)
+C2,2.2uF 100V,radial 10 o 15 mm,Capacitor de poliéster 2.2 µF ≥100 V (paso 10 o 15 mm)
+R3,47k,"axial 0.4""",Resistencia 47 kΩ 1/4 W
+D1,1N4148,"axial 0.3""",Diodo 1N4148
+D2,1N4148,"axial 0.3""",Diodo 1N4148
+D3,1N4148,"axial 0.3""",Diodo 1N4148
+D4,1N4148,"axial 0.3""",Diodo 1N4148
+C3,10nF,radial 5.08 mm,Capacitor 10 nF cerámico/poliéster 50 V
+R4,33k,"axial 0.4""",Resistencia 33 kΩ 1/4 W 1 %
+R5,100k,"axial 0.4""",Resistencia 100 kΩ 1/4 W 1 %
+C4,390pF,radial 5.08 mm,Capacitor 390 pF cerámico C0G/NP0
+R6,1k,"axial 0.4""",Resistencia 1 kΩ 1/4 W
+C5,10nF,radial 5.08 mm,Capacitor 10 nF cerámico 50 V
+U1,MCP6002,DIP-8 + base,"Op-amp dual rail-to-rail MCP6002-I/P (DIP-8) + base DIP-8. Alt.: MCP6022, TLV2372, OPA2340"
+R7,10k,"axial 0.4""",Resistencia 10 kΩ 1/4 W 1 %
+R8,10k,"axial 0.4""",Resistencia 10 kΩ 1/4 W 1 %
+C6,4.7nF,radial 5.08 mm,Capacitor 4.7 nF cerámico C0G o poliéster
+C7,2.2nF,radial 5.08 mm,Capacitor 2.2 nF cerámico C0G o poliéster
+U2,74HC4066,DIP-14 + base,Switch analógico cuádruple 74HC4066N (DIP-14) + base DIP-14. NO usar CD4066
+R9,100k,"axial 0.4""",Resistencia 100 kΩ 1/4 W
+C8,10uF,radial 2.54 mm,Electrolítico 10 µF 16 V (+ hacia U2)
+R10,100,"axial 0.4""",Resistencia 100 Ω 1/4 W
+R11,100k,"parada 0.1""","Resistencia 100 kΩ 1/4 W, parada (pull-down de TX_EN)"
+R14,10,"axial 0.4""",Resistencia 10 Ω 1/4 W
+C11,47uF,radial (doblar a 5.08 mm),Electrolítico 47 µF 16 V
+C12,100nF,radial 5.08 mm,Capacitor 100 nF cerámico (desacoplo U1)
+C13,100nF,radial 5.08 mm,Capacitor 100 nF cerámico (desacoplo U2)
+R12,15k,"axial 0.4""",Resistencia 15 kΩ 1/4 W 1 %
+R13,10k,"axial 0.4""",Resistencia 10 kΩ 1/4 W 1 %
+C9,10uF,radial 2.54 mm,Electrolítico 10 µF 16 V
+C10,100nF,radial 5.08 mm,Capacitor 100 nF cerámico
+U3,ESP32 DevKit V1,2 tiras hembra 1×15,"ESP32 DevKit V1 DOIT 30 pines + 2 tiras de pines hembra 1×15 (la derecha va en la fila que coincida: 0.9"" o 1.0"")"
+C14,100uF,radial (doblar a 5.08 mm),Electrolítico 100 µF 16 V (entrada del elevador)
+JP1,BOOST,1×2 2.54 mm + puente,Tira 1×2 macho + puente (jumper). Quitarlo apaga el elevador
+M1,MT3608,"módulo, 4 pads",Módulo elevador MT3608 (2-24 V -> hasta 28 V). Ajustar a 24.0 V ANTES de conectar; unir con alambre a los 4 pads
+D7,1N5819,"axial 0.4""",Diodo Schottky 1N5819 (OR del elevador)
+D8,1N4007,"axial 0.4""",Diodo 1N4007 (OR y protección de polaridad de FUENTE EXT)
+C16,47uF 50V,"radial 2.54 mm, 6.3 mm diám.","Electrolítico 47 µF 50 V (6.3 mm, paso 2.5 mm)"
+R15,2.2k,"axial 0.4""",Resistencia 2.2 kΩ 1/4 W
+C17,47uF 50V,"radial 2.54 mm, 6.3 mm diám.",Electrolítico 47 µF 50 V (filtro del multiplicador de capacitancia)
+R16,1k,"axial 0.4""",Resistencia 1 kΩ 1/4 W
+Q1,TIP31C,TO-220 vertical,"Transistor NPN TIP31C (TO-220, parado, sin disipador)"
+R17,22,"axial 0.4""",Resistencia 22 Ω 1/4 W (fija el límite en ~30 mA)
+Q2,BC547,TO-92,Transistor NPN BC547 (TO-92: C-B-E con la cara plana al frente)
+D5,1N4148,"axial 0.3""",Diodo 1N4148 (bloquea voltaje externo hacia Q1)
+K1,HK19F 5V,DIP-16 (8 pines),"Relevador DPDT 5 V HK19F-DC5V-SHG (huella DIP-16: bobina 1-16, COM 4/13, NA 8/9)"
+D6,1N4148,"axial 0.3""",Diodo 1N4148 (volante de la bobina)
+Q3,2N2222A,TO-92,Transistor NPN 2N2222A (TO-92: E-B-C con la cara plana al frente)
+R18,1k,"axial 0.4""",Resistencia 1 kΩ 1/4 W
+R19,10k,"axial 0.4""",Resistencia 10 kΩ 1/4 W
+SW1,DIP 2,DIP 2 posiciones,"Interruptor DIP de 2 posiciones: 1 = ESCRITURA, 2 = ARMAR 24V"
+R21,10k,"axial 0.4""",Resistencia 10 kΩ 1/4 W (pull-up de ESCRITURA)
+LED1,Rojo,LED 3 mm,"LED rojo 3 mm: ""24 V EN BORNES"""
+R20,1k,"axial 0.4""",Resistencia 1 kΩ 1/4 W
+R22,240 1/2W,"axial 0.5"" (½ W)",Resistencia 240 Ω 1/2 W 1 % (carga HART del lado LAZO+; con el shunt suman 250 Ω)
+R23,10 1%,"axial 0.4""",Resistencia 10 Ω 1/4 W 1 % metal (shunt de medición de mA)
+W1,puente,"parada 0.1""",Puente de alambre (une el shunt a tierra en UN solo punto)
+JP2,4 HILOS,1×2 2.54 mm + puente,"Tira 1×2 macho + puente: SOLO para transmisor de 4 hilos con salida activa (mA+ a LAZO+, mA- a COM)"
+R24,1k,"axial 0.4""",Resistencia 1 kΩ 1/4 W
+R25,1k,"axial 0.4""",Resistencia 1 kΩ 1/4 W
+C18,100nF,radial 5.08 mm,Capacitor 100 nF cerámico
+R26,4.7M,"axial 0.4""",Resistencia 4.7 MΩ 1/4 W (LAZO+ -> AIN3)
+R27,100k,"axial 0.4""",Resistencia 100 kΩ 1/4 W 1 %
+R28,4.7M,"axial 0.4""",Resistencia 4.7 MΩ 1/4 W (LAZO- -> AIN2)
+R29,100k,"axial 0.4""",Resistencia 100 kΩ 1/4 W 1 %
+C19,100nF,radial 5.08 mm,Capacitor 100 nF cerámico
+C20,100nF,radial 5.08 mm,Capacitor 100 nF cerámico
+U4,ADS1115,"módulo, tira 1×10","Módulo ADC ADS1115 16 bits I2C (VDD GND SCL SDA ADDR ALRT A0 A1 A2 A3), con tira de pines"
+TP1,ADC,pad 1.0 mm,Punto de prueba (alambre en lazo)
+TP2,T,pad 1.0 mm,Punto de prueba
+TP3,VREF,pad 1.0 mm,Punto de prueba
+TP4,GND,pad 1.0 mm,Punto de prueba
+TP5,LOOP_A,pad 1.0 mm,Punto de prueba
+TP6,24V,pad 1.0 mm,Punto de prueba
+TP7,5V,pad 1.0 mm,Punto de prueba

@@ -1,0 +1,8 @@
+tests/hart_tests
+tests/hart_decode
+tests/*.exe
+__pycache__/
+*.pyc
+captures/*.png
+build/
+tests/sketch_check
