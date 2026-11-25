@@ -503,6 +503,12 @@ static void test_loop_power() {
   // 6b) Transmisor de 4 hilos (JP2) a 4 mA: solo 1 V en bornes, pero hay corriente -> no alimentar
   io.four_wire = true; io.tx_ma = 4.0f;
   CHECK(lp.request_power(6000) == LoopEvent::ACTIVE_SOURCE_DETECTED && !io.relay && lp.mode() == LoopMode::LAZO);
+  // 6c) El mismo transmisor a 12 y 20 mA: 3 y 5 V en bornes (I x 250 ohm) superan live_v, pero
+  //     la causa es la corriente por el shunt: el mensaje debe ser el de fuente activa / JP2
+  io.tx_ma = 12.0f;
+  CHECK(lp.request_power(6100) == LoopEvent::ACTIVE_SOURCE_DETECTED && !io.relay);
+  io.tx_ma = 20.0f;
+  CHECK(lp.request_power(6200) == LoopEvent::ACTIVE_SOURCE_DETECTED && !io.relay);
   io.four_wire = false; io.tx_ma = 12.0f; io.vsup = 23.5f;
   // 7) Sin medición no se alimenta
   struct NoAds : SimLoopIO { bool measure(LoopMeasurement& m) override { m.ok = false; return false; } } na;

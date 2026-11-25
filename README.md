@@ -60,7 +60,7 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
 
 ## Qué está verificado y qué no
 
-- ✅ Núcleo del firmware: **136 verificaciones** en PC (`cd tests && make test`):
+- ✅ Núcleo del firmware: **138 verificaciones** en PC (`cd tests && make test`):
   demodulador con 13 condiciones de canal (120 mVpp, hum, ±2 % de reloj, ruido, cable
   largo), transacciones completas maestro↔transmisor simulado, constructores y códigos de
   respuesta de escritura, candados de escritura, ajuste 4-20 mA asistido contra un DAC

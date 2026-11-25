@@ -21,7 +21,7 @@ resumen corto. No se avanza de fase si los criterios de aceptación no se cumple
 
 1. Revisar el entorno: g++/make, Python 3 (`numpy scipy matplotlib`) y `arduino-cli` con
    el core `esp32:esp32` 3.x **solo para compilar** (no hay ESP32 que programar).
-2. `make -C tests test` → 136 verificaciones OK y `sketch_check` decodifica la trama.
+2. `make -C tests test` → 138 verificaciones OK y `sketch_check` decodifica la trama.
 3. `arduino-cli compile --fqbn esp32:esp32:esp32 firmware/hart_diy` sin errores.
 
 **Aceptación**: pruebas OK, compilación OK, CI en verde.

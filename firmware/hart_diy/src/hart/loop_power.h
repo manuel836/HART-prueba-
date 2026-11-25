@@ -9,11 +9,13 @@
 //               por LAZO+ -> 240 Ω -> shunt -> COM. Se mide la corriente; no se alimenta.
 //
 // Enclavamientos (además del interruptor físico ARMAR 24V, que corta la bobina):
+//   * Si con K1 abierto ya circula corriente por el shunt (transmisor de 4 hilos con
+//     JP2), no se alimenta: K1 + JP2 pondrían el limitador en corto. Se revisa PRIMERO:
+//     esa corriente también deja I × 250 Ω en bornes (3 V a 12 mA) y el mensaje correcto
+//     es el de JP2, no el de lazo vivo.
 //   * Antes de cerrar K1 se mide el voltaje en bornes. Si hay más de live_v, hay un
 //     lazo energizado conectado: NO se alimenta (inyectar corriente en un lazo vivo
 //     altera lo que ve el DCS y puede disparar el proceso).
-//   * Si con K1 abierto ya circula corriente por el shunt (transmisor de 4 hilos con
-//     JP2), tampoco se alimenta: K1 + JP2 pondrían el limitador en corto.
 //   * Sin medición (ADS1115 ausente o fallando) no se alimenta.
 //   * Sobrecorriente sostenida -> se abre K1 (el limitador de hardware ya acota a ~31 mA).
 #pragma once
