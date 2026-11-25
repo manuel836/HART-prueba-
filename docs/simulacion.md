@@ -1,0 +1,167 @@
+# Simulación: la "placa virtual"
+
+Objetivo: desarrollar y probar **todo el firmware sin tener ninguna pieza**. El mismo
+código de aplicación que correrá en el ESP32 se compila también en la PC contra una
+placa virtual: transmisores HART simulados, el lazo 4-20 mA, el elevador de 24 V, el
+relevador, el ADS1115 y los interruptores. Cuando lleguen los materiales, el ESP32 solo
+cambia las piezas de abajo (drivers); la lógica ya llega probada.
+
+```
+            ┌──────────────── código de aplicación (portable) ────────────────┐
+            │  src/app/: HartMaster · Cli · Api (JSON) · página web · Settings │
+            │  src/hart/: módem FSK · tramas · escritura con candados · trim · │
+            │             LoopPower (enclavamientos)            ← ya probado   │
+            └───────────────────────────┬──────────────────────────────────────┘
+                                        │ interfaces src/hal/
+                 ┌──────────────────────┴───────────────────────┐
+     ESP32 (Ruta B, con la placa)                 PC (Ruta A, sin nada)
+     hart_phy_esp32: ADC DMA + DAC/GPTimer        sim/: placa virtual
+     meas_ads1115: Wire                           · canal HART (bytes o analógico)
+     board_esp32: relevador, DIP, LED             · transmisores simulados
+     web_esp32: WebServer                         · modelo eléctrico del lazo
+     kv_nvs: Preferences                          · ADS1115 con errores y ruido
+                                                  · CLI por teclado, web en localhost
+                                                  · demo en el navegador (WebAssembly)
+```
+
+## 1. Interfaces de hardware (`firmware/hart_diy/src/hal/`)
+
+Clases abstractas puras, sin Arduino. Ninguna pieza de `src/app/` ni de `src/hart/`
+incluye nada del ESP32: solo estas interfaces.
+
+| Interfaz | Responsabilidad | ESP32 | Placa virtual |
+|---|---|---|---|
+| `HartPhy` | transmitir una trama (no bloqueante), entregar bytes recibidos con error de paridad/marco, portadora, tasa real del ADC, captura de muestras | ADC continuo + `FskRx`; GPTimer + DAC + `FskTx`; TX_EN | canal simulado (modo bytes o analógico) |
+| `MeasIO` | cuentas crudas del ADS1115: shunt (AIN0-1) y bornes (AIN2-3) | Wire a 0x48 | modelo del lazo + errores de ganancia/offset y ruido |
+| `BoardIO` | relevador (GPIO19), DIP ESCRITURA (GPIO18), LED | GPIO | estado del escenario |
+| `Clock` | `millis()` | `millis()` | reloj virtual (tiempo real o acelerado) |
+| `KvStore` | guardar calibraciones y ajustes | NVS (`Preferences`) | archivo JSON |
+| `Console` | texto de la CLI | Serial | stdin/stdout |
+
+`hart::LoopPowerIO` y `hart::TrimIO` (ya existen) se implementan **encima** de estas
+interfaces, una sola vez, en `src/app/`.
+
+## 2. Aplicación portable (`firmware/hart_diy/src/app/`)
+
+- `HartMaster`: transacciones con escuchar-antes-de-hablar, timeout 400 ms, 2 reintentos,
+  preámbulos (10 hasta el cmd 0, luego los del equipo), descarte del eco propio, manejo
+  de burst y de otro maestro en el lazo.
+- `DeviceCache`: lo leído de cada equipo (cmd 0, 13, 15, 20, …) para la UI y la
+  exportación.
+- `Cli`: intérprete de comandos; **el mismo** en el ESP32 (Serial) y en la PC (teclado).
+- `Api`: `handle(método, ruta, cuerpo) → (código, JSON)`. El servidor web del ESP32 y
+  el de la PC solo llaman a esta función.
+- `ui_page.h`: la página web única (HTML+CSS+JS sin CDNs), generada desde `web/` por un
+  script y guardada en el repositorio para que el ESP32 compile sin Python.
+- `Settings`: calibraciones y ajustes en `KvStore`.
+- `App`: arma todo y avanza con `tick(ahora)`; sin `delay()`.
+
+## 3. La placa virtual (`sim/`)
+
+Programa de PC `sim/placa_virtual` (C++17, mismo compilador que las pruebas):
+
+```
+placa_virtual --escenario banco_hart7            CLI interactiva (los mismos comandos del ESP32)
+placa_virtual --escenario lazo_vivo --web 8080   además sirve la página en http://localhost:8080
+placa_virtual --script sim/pruebas/s1_enclavamientos.txt   corre un guion y compara la salida
+```
+
+### 3.1 Modelo eléctrico (valores de `hardware/sim/resultados.txt`)
+
+- Elevador: VSUP = 23.7 V con JP1 puesto y USB presente; FUENTE EXT: V − 0.7 V; gana la
+  mayor (OR de diodos).
+- Limitador: I ≤ 31 mA. Caída de la etapa interpolada de la tabla de SPICE: bornes a
+  21.3 / 18.6 / 15.9 V con 4 / 12 / 20 mA.
+- K1 cierra solo si GPIO19 = 1 **y** ARMAR 24V en ON **y** hay 5 V.
+- Carga: R22 240 Ω del lado LAZO+ y shunt de 10 Ω del lado LAZO−; JP2 para 4 hilos.
+- Transmisor de 2 hilos = sumidero de corriente con voltaje mínimo de arranque
+  (p. ej. 10.5 V): debajo de eso la corriente cae (se resuelve el punto de operación).
+- Lazo vivo (modo LAZO): fuente del DCS de 24 V + 250 Ω; con K1 abierto se ve el voltaje
+  en bornes y 0 mA en el shunt.
+- Fallas inyectables: corto en bornes, circuito abierto, voltaje externo, transmisor
+  al revés, ADS1115 que no responde.
+- ADS1115: cuentas = V / LSB del PGA, con error de ganancia y offset (para probar la
+  calibración de 2 puntos) y ruido de ±2 cuentas.
+
+### 3.2 Canal HART
+
+- **Modo bytes** (rápido, por defecto en pruebas): las tramas viajan como bytes con los
+  tiempos reales (1200 bps, ~9.17 ms por byte, RT1/RT2, preámbulos) y errores
+  inyectables (byte dañado, sin respuesta, respuesta tardía).
+- **Modo analógico** (`--analogico`): la trama del maestro pasa por `FskTx`, el equipo
+  responde en FSK, todo se suma en el lazo con ruido y hum (60 Hz), pasa por el modelo
+  del receptor y del ADC (`tests/sim_channel.h`) y se demodula con el mismo `FskRx` del
+  ESP32. Sirve para portadora, niveles, ruido y la captura `cap`.
+
+### 3.3 Transmisores simulados
+
+Se reutiliza `tests/sim_device.h` (lecturas **y** escrituras, DAC con error) movido a un
+lugar compartido (`sim/devices/`) y extendido con: varios equipos (multidrop, direcciones
+1–15), HART 5/6/7, modo burst, protección contra escritura, bloqueo local (código 16),
+ocupado (32), respuestas lentas o ausentes, PV que cambia (rampa y ruido), corriente fija
+y ajuste 4-20 mA que **mueven la corriente del lazo** (la ve el ADS1115 virtual), y un
+**maestro primario** (DCS) que pregunta cada segundo, para probar el modo escucha y que
+nunca choquemos con él.
+
+### 3.4 Interruptores, puentes y tiempo
+
+Todo lo físico se cambia por comandos que solo existen en la simulación:
+
+```
+sim escenario <nombre>         sim dip escritura on|off     sim dip armar on|off
+sim jp1 on|off   sim jp2 on|off   sim fuente <V>|off        sim falla corto|abierto|externo <V>|ads|ninguna
+sim pv <equipo> <valor>        sim ruido <mVpp>             sim tiempo x10|x1|paso <ms>
+```
+
+### 3.5 Escenarios (`sim/escenarios/*.json`)
+
+| Escenario | Qué prueba |
+|---|---|
+| `sin_nada` | bornes al aire: modo escucha vacío, `power on` → "no circula corriente" |
+| `banco_hart7` | ALIMENTAR con power bank, un transmisor de presión HART 7 |
+| `banco_hart5_temp` | transmisor de temperatura HART 5 (comandos y tamaños distintos) |
+| `fuente_ext` | FUENTE EXT de 24 V, JP1 quitado |
+| `lazo_vivo` | modo LAZO: DCS 24 V + 250 Ω y maestro primario preguntando |
+| `cuatro_hilos` | salida activa con JP2: medición y negativa a alimentar |
+| `multidrop` | 3 equipos en direcciones 1–3, lazo fijo en 4 mA |
+| `burst` | equipo en modo burst |
+| `protegido` | equipo protegido contra escritura y uno con bloqueo local |
+| `ruido_alto` | modo analógico con señal de 150 mVpp, ruido y hum |
+| `fallas` | corto, abierto, voltaje externo y ADS1115 caído (enclavamientos) |
+
+### 3.6 Web en la PC y en el teléfono
+
+`placa_virtual --web 8080` sirve la misma página y la misma API que el ESP32 (con
+`cpp-httplib`, una sola cabecera, licencia MIT). Desde la PC: `http://localhost:8080`;
+desde el teléfono en la misma red WiFi: `http://<IP-de-la-PC>:8080`.
+
+### 3.7 Demo en el navegador (WebAssembly + GitHub Pages)
+
+La aplicación y la placa virtual se compilan con Emscripten a WebAssembly; en modo demo
+la página llama a `Module.api(método, ruta, cuerpo)` en lugar de `fetch()`. Un flujo de
+GitHub Actions publica la demo en GitHub Pages: cualquiera la abre desde el teléfono y
+"usa" el comunicador con transmisores simulados (requiere que el repositorio sea público).
+
+## 4. Pruebas
+
+- **Unitarias** (`tests/`, ya hay 136): se agregan para `HartMaster`, `Cli`, `Api`,
+  `Settings` y las partes portables de los drivers.
+- **Guiones de escenario** (`sim/pruebas/*.txt`): comandos y la salida esperada
+  (expresiones regulares), en tiempo acelerado. Cada prueba de aceptación de hardware de
+  `docs/PLAN.md` tiene su gemela en simulación, así en la Ruta B solo queda verificar lo
+  eléctrico y lo analógico.
+- **API**: peticiones HTTP contra `placa_virtual --web` en el CI.
+- **UI** (opcional): Chromium sin pantalla toma capturas de la página para revisar los PR.
+- **CI**: `make -C tests test`, `make -C sim test`, compilación para ESP32 y, si existe,
+  la demo WebAssembly.
+
+## 5. Lo que la simulación NO puede comprobar (queda para la Ruta B)
+
+- Tasa real y fluctuación del ADC continuo del ESP32 y su DMA; la salida real del DAC.
+- Niveles, ruido y forma de onda del front-end armado; el filtro Sallen-Key real.
+- El MT3608, el limitador, el relevador y la temperatura reales.
+- La exactitud real del ADS1115 (por eso se calibra contra un multímetro).
+- El WiFi del ESP32 con el teléfono, y transmisores reales con sus particularidades.
+
+Por eso la Ruta B empieza con las mismas pruebas que ya pasaron en simulación: si algo
+difiere, la diferencia está en el hardware, no en la lógica.

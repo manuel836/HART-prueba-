@@ -1,158 +1,197 @@
-# Plan de trabajo por fases (v2 "todo en uno")
+# Plan de trabajo (v2 "todo en uno"): simulación primero, hardware después
 
-Cada fase termina con evidencia (salida de pruebas, log del ESP32 o captura) y un
-resumen corto. No avances de fase si los criterios de aceptación no se cumplen.
-Las fases 0–4 son las de la v1 adaptadas a la placa v2; la 1b y la 5 son nuevas.
+Dos rutas:
 
----
+- **Ruta A: simulación (sin ninguna pieza).** Todo el firmware se desarrolla y se
+  prueba en la PC contra la placa virtual de [`docs/simulacion.md`](simulacion.md). Se
+  puede hacer completa con Claude Code en la web, desde el teléfono.
+- **Ruta B: hardware (cuando ya tengas los materiales).** Fabricar, armar y verificar
+  en físico lo que la simulación no puede comprobar. Guía de compras y armado:
+  [`docs/guia_fisica.md`](guia_fisica.md).
 
-## Fase 0 — Entorno y núcleo (sin la placa)
-
-**Tareas**
-1. Instalar/verificar: `arduino-cli` con el core `esp32:esp32` **3.x**, g++ para las
-   pruebas en PC (Windows: WinLibs o MSYS2 por `winget`, o WSL), Python 3 con
-   `numpy scipy matplotlib`.
-2. `cd tests && make test` → **136** verificaciones OK.
-3. Compilar y subir `firmware/hart_diy` al ESP32 DevKit V1 **fuera de la placa**.
-4. Monitor serie: la trama cmd 0 se decodifica en el propio ESP32 y se reporta el
-   tiempo de DSP por muestra.
-
-**Aceptación**
-- Pruebas en PC: 136 OK, 0 fallas.
-- En el ESP32: "Resultado: OK" y < 10 µs/muestra de DSP (presupuesto: 26 µs).
+Reglas para todas las fases: cada fase en su rama con *pull request* hacia `main`; el CI
+en verde; evidencia al terminar (salida de pruebas o guiones, capturas de la web) y un
+resumen corto. No se avanza de fase si los criterios de aceptación no se cumplen.
 
 ---
 
-## Fase 1 — Drivers HART del ESP32 (RX, TX, captura, autoprueba)
+# Ruta A: simulación
 
-**Tareas**
-1. `hart_phy_esp32.{h,cpp}`:
-   - RX: `adc_continuous` en GPIO34, 38 400 Hz, atenuación 12 dB, tarea en core 1
-     que alimenta `FskRx` y `FrameParser`. Medir la tasa real y usarla.
-   - TX: GPTimer 38 400 Hz, ISR en IRAM → `FskTx::next()` → DAC1 (GPIO25).
-     Secuencia de `TX_EN` (**GPIO33**) de CLAUDE.md §6.4.
-   - LED GPIO2 = portadora. **GPIO19 (relevador) en bajo desde el primer instante.**
-2. CLI serie (115 200, `help`): `fs`, `level`, `cap <s>`, `tone 1200|2200 <ms>`,
-   `selftest`, `stats`.
+## S0 — Punto de partida (sin hardware)
 
-**Aceptación** (ESP32 en la placa, power bank, **modo LAZO**, una resistencia de
-250 Ω entre LAZO+ y LAZO− o el modo ALIMENTAR de la Fase 1b sin transmisor)
-- `fs` = 38 400 Hz ± 2 %.  `selftest` 100/100 ecos correctos.
-- Captura de 1 s: media del ADC ≈ 1.32 V y picos en 1200/2200 Hz durante TX.
+1. Revisar el entorno: g++/make, Python 3 (`numpy scipy matplotlib`) y `arduino-cli` con
+   el core `esp32:esp32` 3.x **solo para compilar** (no hay ESP32 que programar).
+2. `make -C tests test` → 136 verificaciones OK y `sketch_check` decodifica la trama.
+3. `arduino-cli compile --fqbn esp32:esp32:esp32 firmware/hart_diy` sin errores.
 
----
+**Aceptación**: pruebas OK, compilación OK, CI en verde.
 
-## Fase 1b — Medición, relevador e interruptores (NUEVA)
+## S1 — Interfaces de hardware y placa virtual: medición, relevador e interruptores
 
-**Tareas**
-1. `meas_ads1115.{h,cpp}` (Wire, 0x48, GPIO21/22): single-shot a 128 SPS alternando
-   AIN0−AIN1 (PGA ±0.256 V) y AIN2−AIN3 (PGA ±2.048 V); convertir con
-   `hart::shunt_counts_to_ma()` y `terminal_counts_to_v()` **y el signo invertido del
-   voltaje** (AIN2 = LAZO−, AIN3 = LAZO+). Promedio móvil de 4 lecturas.
-2. Implementar `hart::LoopPowerIO` (relevador en GPIO19 + medición) y llamar
-   `LoopPower::poll()` cada 100 ms en una tarea del core 0. Mostrar
-   `loop_event_text()` tal cual.
-3. Leer el DIP ESCRITURA (GPIO18, `INPUT_PULLUP`, activo en bajo) con antirrebote.
-4. Calibración de mA y V de 2 puntos con un multímetro patrón (`two_point_cal`),
-   guardada en NVS. Comandos de CLI: `meas`, `power on|off`, `cal ma <ref1> <ref2>`,
-   `cal v <ref1> <ref2>`.
-5. Apagado automático del modo ALIMENTAR tras `LOOP_AUTO_OFF_MIN` sin uso.
+1. Crear `src/hal/` (`HartPhy`, `MeasIO`, `BoardIO`, `Clock`, `KvStore`, `Console`).
+2. `src/app/`: `LoopPowerIO` sobre `BoardIO` + `MeasIO` (relevador, ADS1115 con
+   `shunt_counts_to_ma()` / `terminal_counts_to_v()`, promedio de 4 lecturas, signo del
+   voltaje: AIN2 = LAZO−, AIN3 = LAZO+), `LoopPower::poll()` cada 100 ms, DIP ESCRITURA
+   con antirrebote, apagado automático tras `LOOP_AUTO_OFF_MIN`.
+3. `sim/`: placa virtual con reloj, interruptores y puentes, modelo eléctrico del lazo y
+   ADS1115 con errores (ver `simulacion.md` §3.1); `sim/placa_virtual` con CLI: `meas`,
+   `power on|off`, `cal ma|v`, `help` y los comandos `sim ...`.
+4. `make -C sim test` con guiones de escenario; agregarlo al CI.
 
-**Aceptación** (banco)
-- Sin nada en bornes: `power on` → evento "no circula corriente"; LED1 encendido;
-  `meas` ≈ 22–23 V en bornes.
-- Con un transmisor: `meas` coincide con el multímetro en serie (±0.01 mA después de
-  calibrar) y el voltaje en bornes con el voltímetro (±2 %).
-- Con 24 V externos en bornes (simulando lazo vivo): `power on` se niega
-  ("hay voltaje en bornes...") y K1 NO cierra.
-- Con un transmisor de 4 hilos conectado como en `conexiones_v2` (JP2 puesto):
-  `meas` muestra su corriente y `power on` se niega ("ya circula corriente...").
-- Corto entre LAZO+ y LAZO− con `power on`: evento de sobrecorriente en < 1 s; nada
-  se calienta de más (Q1 tibio).
-- DIP ARMAR 24V en OFF: `power on` → "no apareció voltaje..." y K1 abierto.
+**Aceptación** (guion `sim/pruebas/s1_enclavamientos.txt`; gemelo de H3):
+- `sin_nada`: `power on` → "no circula corriente"; ≈ 22–23 V en bornes.
+- `banco_hart7`: 4 / 12 / 20 mA → 21.3 / 18.6 / 15.9 V ± 0.3 V; mA ± 0.01 mA tras `cal ma`.
+- `lazo_vivo`: `power on` se niega ("hay voltaje en bornes") y K1 no cierra.
+- `cuatro_hilos`: `meas` muestra la corriente y `power on` se niega ("ya circula corriente").
+- `fallas` → corto: sobrecorriente y K1 abierto en < 1 s; ADS1115 caído: no alimenta.
+- `sim dip armar off`: `power on` → "no apareció voltaje" y K1 abierto.
 
----
+## S2 — Canal HART virtual y maestro HART
 
-## Fase 2 — Maestro HART y modo escucha
+1. `HartPhy` virtual: modo bytes (tiempos reales) y modo analógico (`FskTx` → lazo con
+   ruido y hum → modelo del receptor y del ADC → `FskRx`).
+2. Transmisores simulados (multidrop, burst, HART 5/6/7, protegido, ocupado, sin
+   respuesta) y un maestro primario de DCS que pregunta cada segundo.
+3. `HartMaster` portable: escuchar antes de hablar, timeout 400 ms, 2 reintentos,
+   preámbulos 10 hasta el cmd 0 y luego `max(5, cmd0.min_preambles_m2s)`, descarta el eco
+   propio, transmite dentro de RT2 con un equipo en burst.
+4. CLI: `scan [max]`, `info`, `pv`, `status` (cmd 48), `sniff on|off`, `stats`,
+   `raw <hex>` (solo si `is_write_command()` es falso), y para el modo analógico
+   `fs`, `level`, `cap <s>`, `tone`, `selftest`.
 
-**Tareas**
-1. `hart_master` (portable en `src/hart/` con interfaz de PHY, probado en PC con
-   `sim_device.h`): escuchar antes de hablar, timeout 400 ms, 2 reintentos, preámbulos
-   10 hasta el cmd 0 y luego `max(5, cmd0.min_preambles_m2s)`; descarta el eco propio;
-   maneja burst (transmitir dentro de RT2).
-2. CLI: `scan [max]`, `info`, `pv`, `status` (cmd 48), `sniff on|off`, `raw <hex>`
-   (SOLO si `is_write_command()` es falso; si no, rechazar y sugerir la Fase 5).
-3. Pruebas en PC contra `sim_device.h` (sin respuesta, checksum malo, código 64,
-   dirección 5, equipo en burst).
+**Aceptación** (gemelo de H3 y H4):
+- `scan` encuentra el equipo en `banco_hart7` y los 3 de `multidrop`; `info` coincide con
+  el escenario; `pv` coincide con los mA del lazo virtual (± 0.05 mA) y con el %.
+- 1000 transacciones en modo bytes sin fallas; en `ruido_alto` (analógico) ≥ 99.5 % a la
+  primera y 100 % con reintentos.
+- `lazo_vivo`: `sniff` muestra las tramas del DCS; nuestras peticiones nunca se enciman.
+- Sin respuesta, checksum malo, código 64 y equipo ocupado dan mensajes claros.
+- `selftest` 100/100 en modo analógico; `cap 1` produce una captura que
+  `tools/analyze_capture.py` decodifica.
 
-**Aceptación** (banco en modo ALIMENTAR con un transmisor real)
-- `scan` lo encuentra; `info` coincide con su placa / con un comunicador comercial.
-- `pv` coincide con la medición de mA de la placa (±0.05 mA) y con el % de rango.
-- 200 transacciones seguidas sin fallas (o con reintentos exitosos).
+## S3 — Interfaz web y API (en la PC y en el teléfono)
 
----
-
-## Fase 3 — Interfaz web en el teléfono
-
-1. WiFi AP (`HART-DIY-xxxx`), página única embebida (< 80 KB, sin CDNs).
-2. Pantalla principal: **selector de modo** (LAZO / ALIMENTAR) con el estado real del
-   relevador y la medición (mA y V en bornes), escanear, tarjeta del equipo, PV grande,
-   barra 4-20 mA, estado decodificado, variables dinámicas, gráfica de 2 min, escucha.
-3. API JSON: `GET /api/scan`, `/api/device?addr=`, `/api/pv?addr=`, `/api/meas`,
+1. `Api` portable + página única en `web/` (sin CDNs, < 80 KB) → `src/app/ui_page.h`.
+2. `placa_virtual --web 8080` con `cpp-httplib`.
+3. Pantalla principal: selector de modo LAZO / ALIMENTAR con el estado real del relevador
+   y los mensajes de `loop_event_text()`, mA y V en vivo, escanear, tarjeta del equipo,
+   PV grande, barra 4-20 mA, estado decodificado, variables, gráfica de 2 min, escucha,
+   aviso permanente de áreas clasificadas e indicador del DIP ESCRITURA.
+4. API JSON: `GET /api/scan`, `/api/device?addr=`, `/api/pv?addr=`, `/api/meas`,
    `POST /api/power {on:bool}`, `/api/sniff`, `/api/stats`, `/api/export?addr=`.
-4. **Exportar a inventario** (JSON y CSV): `tag, long_tag, descriptor, message, fecha,
+5. Exportar a inventario (JSON y CSV): `tag, long_tag, descriptor, message, fecha,
    fabricante_id, fabricante, tipo_equipo, id_equipo, hart_rev, rev_equipo, rev_sw,
    rev_hw, lrv, urv, unidades, amortiguamiento_s, funcion_transferencia, alarma,
    proteccion_escritura, numero_serie_sensor, limites_sensor, ma_medido, v_bornes`.
 
-**Aceptación**
-- Safari (iPhone) y Chrome (Android): escanear, PV en vivo ≥ 2 veces/s, cambiar de modo
-  con el enclavamiento visible, exportar el JSON del equipo.
-- Aviso permanente de áreas clasificadas; indicador del DIP ESCRITURA (ON/OFF).
+**Aceptación** (gemelo de H4):
+- En el navegador de la PC y en el teléfono (misma red WiFi): escanear, PV ≥ 2 veces/s,
+  cambiar de modo con el enclavamiento visible, exportar JSON y CSV.
+- Pruebas de la API en el CI; capturas de pantalla en el PR.
+
+## S4 — Ajustes y calibración
+
+1. `Settings` en `KvStore` (archivo JSON en la PC, NVS en el ESP32): amplitud de TX,
+   centro del DAC, umbrales de portadora, maestro primario/secundario, contraseña WiFi,
+   calibraciones de mA y V.
+2. Calibración de 2 puntos contra el ADS1115 virtual con error; medidor de nivel de
+   portadora en mVpp; bitácora descargable; barrido multidrop 0..63.
+
+**Aceptación**: tras `cal ma` el error queda en ± 0.01 mA; los ajustes sobreviven a
+reiniciar `placa_virtual`; el barrido encuentra los equipos de `multidrop`.
+
+## S5 — Escritura con candados, prueba de lazo y ajuste 4-20 mA
+
+Integración de lo que ya está probado (`hart_write`, `hart_write_guard`, `hart_trim`).
+**Nada sale al lazo sin `WriteSession::prepare()` → confirmación → `commit()`.**
+
+1. `GuardContext` real: `compiled_in`, DIP ESCRITURA, identificación (cmd 0 + 15),
+   `write_protect`, modo del lazo, `loop_ack` y `expert` desde la UI.
+2. Flujo (CLI y web): formulario → `POST /api/write/prepare` (antes → después, riesgo y
+   token) → confirmación (en modo LAZO con la casilla "lazo en manual / bypass") →
+   `POST /api/write/commit {token}` → `classify_rc` + `echo_matches` → releer y mostrar
+   antes/después → bitácora.
+3. Pantallas: identificación (TAG, descriptor, fecha, mensaje, TAG largo, ensamble);
+   rango (35, 36/37, 44, 34, 47); cero (43); **prueba de lazo** (`run_loop_check`) y
+   **ajuste 4-20 mA** (`run_current_trim`) con la medición de la placa o tecleando la
+   del multímetro; experto (6, 42, específicos en hexadecimal).
+4. `FixedCurrentWatchdog`: botón "SALIR DE CORRIENTE FIJA" y salida automática al cerrar
+   la página, perder la conexión o pasar el tiempo.
+
+**Aceptación** (gemelo de H5):
+- DIP ESCRITURA en OFF: ninguna escritura sale (no aparece en `sniff`); lo mismo sin
+  identificar, con equipo protegido, token vencido o de otro equipo, y en `lazo_vivo`
+  sin la casilla de bypass.
+- TAG, descriptor, rango y amortiguamiento se escriben y se releen iguales.
+- Ajuste 4-20 mA contra el DAC simulado con error: 4.000 y 20.000 mA ± 0.002 mA y el
+  equipo fuera de corriente fija al terminar, también si se interrumpe a la mitad.
+
+## S6 — Drivers del ESP32 (compilados, sin placa)
+
+1. `hart_phy_esp32` (ADC continuo de IDF en GPIO34 a 38 400 Hz, tarea en el core 1;
+   GPTimer + ISR en IRAM → DAC1; secuencia de TX_EN de CLAUDE.md §6.4), `meas_ads1115`
+   (Wire, 128 SPS single-shot), `board_esp32` (GPIO19 en bajo desde el primer instante,
+   GPIO18 con pull-up, LED), `web_esp32` (WebServer → `Api`), `kv_nvs` (`Preferences`).
+2. `hart_diy.ino` arma la misma `App` que la placa virtual.
+3. Las partes portables de los drivers (lectura de los bloques DMA TYPE1, cálculo de la
+   tasa real, registros del ADS1115) con prueba en PC.
+
+**Aceptación**: el CI compila; reporte de flash y RAM de `arduino-cli` dentro de
+límites; revisión punto por punto contra CLAUDE.md §2 y §6.
+
+## S7 — Demo en el navegador (opcional, recomendada)
+
+Compilar `App` + placa virtual a WebAssembly (Emscripten) y publicarla con GitHub Pages
+desde el CI. **Aceptación**: abre en Safari del iPhone, se elige el escenario y la
+página es la misma que servirá el ESP32. (Requiere el repositorio público.)
 
 ---
 
-## Fase 4 — Calidad y calibración
+# Ruta B: hardware (cuando tengas los materiales)
 
-1. NVS: amplitud TX, centro del DAC, umbrales de portadora, maestro primario/secundario,
-   contraseña WiFi, calibraciones de mA/V.
-2. Calibración del centro del DAC (escalón mínimo al cerrar el switch).
-3. Medidor de nivel de portadora en mVpp; registro en LittleFS descargable.
-4. Barrido multidrop 0..63 y manejo robusto de burst.
+## H0 — Compras
 
----
+Lista completa (materiales, herramienta y consumibles) en `docs/guia_fisica.md`.
+Mientras llegan las piezas se sigue en la Ruta A.
 
-## Fase 5 — Escritura HART con candados (NUEVA; el usuario ya la pidió)
+## H1 — ESP32 solo (antes de fabricar la placa)
 
-El núcleo ya trae todo lo portable y probado (`hart_write`, `hart_write_guard`,
-`hart_trim`). Esta fase es integración + interfaz. **Nada sale al lazo sin pasar por
-`WriteSession::prepare()` → confirmación del usuario → `commit()`.**
+Conectar el DevKit por USB a la PC, subir `firmware/hart_diy` y verificar en el monitor
+serie: la trama de prueba se decodifica en el ESP32 y el DSP tarda < 10 µs por muestra
+(presupuesto: 26 µs). Prueba también la web del ESP32 en el teléfono sin la placa (la
+medición marcará "sin ADS1115" y no dejará alimentar: correcto).
 
-**Tareas**
-1. `GuardContext` real: `compiled_in = HART_ALLOW_WRITES`, `switch_on` = DIP
-   ESCRITURA, `identified/device_id/hart_rev/write_protect` de cmd 0 + cmd 15 de la
-   sesión actual, `loop_mode` de `LoopPower`, `loop_ack` y `expert` de la interfaz.
-2. Flujo web de cada escritura: formulario → `POST /api/write/prepare` (devuelve
-   resumen "antes → después", riesgo y token) → pantalla de confirmación (en modo
-   LAZO con casilla "el lazo está en manual / bypass autorizado") → `POST
-   /api/write/commit {token}` → transacción → `classify_rc` + `echo_matches` →
-   **releer** y mostrar antes/después → bitácora en LittleFS.
-3. Pantallas: (a) Identificación: TAG, descriptor, fecha, mensaje, TAG largo, número
-   de ensamble; (b) Rango: LRV/URV + unidades (cmd 35), "fijar con el proceso"
-   (36/37), unidades (44), amortiguamiento (34), función de transferencia (47);
-   (c) Cero de la PV (43) con aviso; (d) **Prueba de lazo** (`run_loop_check`
-   4/8/12/16/20 mA) y **Ajuste 4-20 mA asistido** (`run_current_trim`) usando la
-   medición de la placa en modo ALIMENTAR, o tecleando la lectura del multímetro en
-   modo LAZO; (e) Experto: dirección de sondeo (6), reinicio (42), comando específico
-   con bytes en hexadecimal.
-4. `FixedCurrentWatchdog` activo con cualquier corriente fija: botón grande "SALIR DE
-   CORRIENTE FIJA", y salida automática al cerrar la página o perder la conexión.
-5. Pruebas en PC nuevas para lo que se agregue (p. ej. el armado de la bitácora).
+## H2 — Fabricar y armar la placa
 
-**Aceptación** (banco en modo ALIMENTAR, con un transmisor de pruebas)
-- Con el DIP ESCRITURA en OFF ninguna escritura sale (la trama no aparece en `sniff`).
-- Escribir TAG/descriptor y releerlos; cambiar rango y amortiguamiento y releer;
-  un equipo protegido contra escritura se bloquea antes de transmitir.
-- Prueba de lazo 4/12/20 mA: la medición de la placa coincide con el multímetro.
-- Ajuste 4-20 mA: después, 4.000 y 20.000 mA ± 0.002 mA en el multímetro patrón, y el
-  transmisor fuera de corriente fija al terminar (también si se interrumpe a la mitad).
+`docs/hardware.md` §4 (planchado, grabado, barrenos) y §5 (montaje en orden, MT3608
+ajustado a 24.0 V antes de soldarlo, prueba de K1 antes de soldarlo).
+
+## H3 — Puesta en marcha eléctrica y pruebas de S1/S2 en físico
+
+`docs/hardware.md` §6 paso a paso. Después, con el mismo firmware:
+- `fs` = 38 400 Hz ± 2 %; `selftest` 100/100 con 250 Ω entre LAZO+ y LAZO−; captura de
+  1 s con media del ADC ≈ 1.32 V y picos en 1200/2200 Hz durante TX.
+- Sin nada en bornes: `power on` → "no circula corriente", LED1 encendido, 22–23 V.
+- 24 V externos en bornes: `power on` se niega y K1 no cierra.
+- Transmisor de 4 hilos con JP2: `meas` muestra su corriente y `power on` se niega.
+- Corto en bornes con `power on`: sobrecorriente en < 1 s; Q1 apenas tibio.
+- ARMAR 24V en OFF: `power on` → "no apareció voltaje" y K1 abierto.
+
+## H4 — Primer transmisor real (banco, modo ALIMENTAR)
+
+- `scan` lo encuentra; `info` coincide con su placa de datos o con un comunicador.
+- `pv` coincide con los mA medidos por la placa (± 0.05 mA) y con el % de rango.
+- 200 transacciones seguidas sin fallas (o con reintentos exitosos).
+- Web en el iPhone: escanear, PV en vivo, cambiar de modo, exportar.
+
+## H5 — Calibración y escritura reales (banco, transmisor de pruebas)
+
+- `cal ma` y `cal v` contra un multímetro patrón: ± 0.01 mA y ± 2 %.
+- Con ESCRITURA en OFF nada sale; TAG/descriptor, rango y amortiguamiento se escriben y
+  se releen; un equipo protegido se bloquea antes de transmitir.
+- Prueba de lazo 4/12/20 mA: la placa coincide con el multímetro.
+- Ajuste 4-20 mA: 4.000 y 20.000 mA ± 0.002 mA en el multímetro patrón, y el transmisor
+  fuera de corriente fija al terminar.
+
+Si algo de la Ruta B no coincide con su gemelo de la Ruta A, la diferencia está en el
+hardware (o en el modelo de la placa virtual, que entonces se corrige).

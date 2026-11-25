@@ -4,6 +4,22 @@ Este archivo es el contexto permanente del proyecto para Claude Code. Léelo com
 antes de tocar código. Idioma de trabajo: **español** (comentarios y mensajes en
 español; identificadores en inglés).
 
+## 0. Modo de trabajo: SIMULACIÓN PRIMERO
+
+El usuario **todavía no tiene ninguna pieza** (ni ESP32, ni placa, ni transmisor).
+Mientras no diga lo contrario se trabaja en la **Ruta A** de `docs/PLAN.md`:
+
+- Todo se desarrolla y se acepta contra la **placa virtual** (`sim/`, diseño en
+  `docs/simulacion.md`) y en el CI. No pidas conectar nada, ni puertos COM, ni subir
+  firmware; `arduino-cli` se usa solo para **compilar**.
+- Cada función nueva: primero portable (`src/app/`, `src/hart/`) con su prueba en PC y su
+  guion de escenario en `sim/pruebas/`; el código del ESP32 son adaptadores delgados de
+  las interfaces de `src/hal/`.
+- La placa virtual reproduce el hardware de `hardware/` (valores de
+  `hardware/sim/resultados.txt`). Si cambias el modelo, justifica con esos datos.
+- Cuando el usuario diga que ya tiene los materiales, se pasa a la **Ruta B**
+  (`docs/guia_fisica.md` y fases H de `docs/PLAN.md`).
+
 ## 1. Qué es
 
 Un comunicador HART de bolsillo hecho en casa, en **una sola placa de baquelita**:
@@ -112,9 +128,13 @@ docs/PROMPTS.md            prompts listos para pegar (por fase y de depuración)
 docs/hardware.md           armado, modos de conexión, puesta en marcha, calibración
 docs/protocolo_hart.md     tramas, comandos de lectura y ESCRITURA, tablas
 docs/seguridad.md          reglas de uso en planta
+docs/simulacion.md         la placa virtual: interfaces, modelos, escenarios, pruebas
+docs/guia_fisica.md        compras y orden de armado (Ruta B)
 firmware/hart_diy/         sketch de Arduino (abrir hart_diy.ino en Arduino IDE)
   config.h                 pines y constantes (fuente única)
-  hart_diy.ino             Fase 0: prueba de humo del núcleo en el ESP32
+  hart_diy.ino             hoy: prueba de humo del núcleo; en S6 arma la misma App que sim/
+  src/hal/                 (S1) interfaces de hardware: HartPhy, MeasIO, BoardIO, Clock, KvStore, Console
+  src/app/                 (S1–S5) aplicación portable: HartMaster, Cli, Api, página web, Settings, App
   src/hart/                NÚCLEO PORTABLE Y VERIFICADO (no depende de Arduino)
     hart_fsk_tx.* / hart_fsk_rx.*   módem FSK (TX entero apto para ISR / RX correladores)
     hart_link.*            tramas: armado, parser, direcciones
@@ -128,6 +148,8 @@ tests/                     pruebas en PC (make test): 136 verificaciones + sketc
   sim_channel.h            canal simulado: lazo + front-end + ADC del ESP32
   sim_device.h             transmisor HART simulado (lecturas Y escrituras, DAC con error)
   arduino_stub/            Arduino.h falso con las macros del core: compila el sketch en PC
+sim/                       (S1) placa virtual: placa_virtual (CLI y --web), devices/, escenarios/, pruebas/
+web/                       (S3) fuente de la página web; S7: demo WebAssembly
 tools/                     decodificador de capturas, DSP de referencia en Python, AFE
 hardware/                  planos_hart_diy_v2.pdf, láminas SVG/PNG, BOM, pcb_ruteada.json
   scripts/netlist.py       FUENTE ÚNICA del circuito (PCB, BOM y verificaciones)
@@ -199,11 +221,12 @@ hardware/                  planos_hart_diy_v2.pdf, láminas SVG/PNG, BOM, pcb_ru
 ## 8. Cómo trabajar (flujo)
 
 1. Antes de cambiar el núcleo: `cd tests && make test` (deben salir 136 OK y el
-   `sketch_check` debe decodificar la trama de prueba).
+   `sketch_check` debe decodificar la trama de prueba). Cuando exista `sim/`:
+   `make -C sim test` (guiones de escenario) también en verde.
 2. Problemas de señal: comando `cap <segundos>` → `#CAPTURE fs=<Hz medida> n=<N>` +
    cuentas crudas + `#END`; analizar con `tools/hart_decode` o
    `python tools/analyze_capture.py captura.txt --plot cap.png` (921 600 baudios).
-3. Compila y sube con arduino-cli; monitor serie a 115 200.
+3. Ruta A: solo compila con arduino-cli. Ruta B: compila, sube y monitor serie a 115 200.
 4. Trabaja por fases (docs/PLAN.md). Al terminar cada fase: resumen, evidencia y lo que falta.
 5. Commits pequeños con mensaje en español.
 
@@ -222,3 +245,4 @@ hardware/                  planos_hart_diy_v2.pdf, láminas SVG/PNG, BOM, pcb_ru
   escritura nuevos (incluidos específicos del fabricante).
 - Escribir en un transmisor real por primera vez (que te diga marca/modelo y que esté en banco).
 - Instalar herramientas grandes en su PC (dile qué y por qué), o usar otro puerto COM.
+- Pasar de la Ruta A a la Ruta B (que confirme que ya tiene los materiales).
