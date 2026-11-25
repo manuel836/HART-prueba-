@@ -1,0 +1,88 @@
+// app.h — La aplicación portable: arma medición, alimentación del lazo, interruptores
+// y CLI sobre las interfaces de src/hal/. La MISMA App corre en el ESP32 (S6) y en la
+// placa virtual de sim/. Avanza con tick(); nunca usa delay().
+//
+// S1: meas, power on|off, cal ma|v (2 puntos), DIP ESCRITURA con antirrebote,
+//     LoopPower::poll() cada 100 ms y apagado automático tras LOOP_AUTO_OFF_MIN sin uso.
+#pragma once
+#include "../../config.h"
+#include "../hal/board_io.h"
+#include "../hal/clock.h"
+#include "../hal/console.h"
+#include "../hal/kv_store.h"
+#include "../hal/meas_io.h"
+#include "../hart/loop_power.h"
+#include "cli.h"
+#include "loop_power_io.h"
+#include "meas.h"
+#include "write_switch.h"
+
+namespace app {
+
+struct AppConfig {
+  hart::LoopPower::Config loop;
+  Meas::Config meas;
+  hart::MeasCal cal;               // valores nominales de la placa (shunt y divisor)
+  uint32_t poll_ms = 100;          // LoopPower::poll()
+  uint32_t auto_off_ms = 30u * 60u * 1000u;
+  uint32_t debounce_ms = 50;       // DIP ESCRITURA
+  uint16_t cal_samples = 16;       // lecturas que se promedian por punto de calibración
+  uint32_t cal_wait_ms = 10u * 60u * 1000u;   // tiempo máximo para mandar 'cal sig'
+};
+AppConfig default_app_config();    // valores de config.h
+
+class App {
+public:
+  App(hal::BoardIO& board, hal::MeasIO& meas_io, hal::Clock& clock, hal::KvStore& kv,
+      hal::Console& con, const AppConfig& cfg = default_app_config());
+
+  void begin();                    // llamar PRIMERO: K1 abierto, carga la calibración
+  void tick();                     // llamar seguido (cada 1–5 ms)
+
+  Cli& cli() { return cli_; }
+  const Meas& meas() const { return meas_; }
+  const hart::LoopPower& loop() const { return loop_; }
+  bool write_switch_on() const { return wsw_.on(); }
+  bool relay_commanded() const { return lpio_.relay(); }
+  bool calibrating() const { return cal_.kind != CalKind::NO_CAL; }
+  void note_activity() { t_activity_ = clock_.now_ms(); }   // reinicia el apagado automático
+
+private:
+  enum class CalKind : uint8_t { NO_CAL, CURRENT, VOLTAGE };
+  enum class CalStep : uint8_t { CAPTURE_1, WAIT_USER, CAPTURE_2 };
+  struct CalRun {
+    CalKind kind = CalKind::NO_CAL;
+    CalStep step = CalStep::CAPTURE_1;
+    float ref1 = 0, ref2 = 0, raw1 = 0;
+    double acc = 0;
+    uint16_t n = 0;
+    uint32_t seq = 0, t = 0;
+  };
+
+  void report_(hart::LoopEvent ev);
+  void cal_tick_(uint32_t now);
+  void cal_start_capture_(uint32_t now);
+  void cal_finish_(float raw2);
+  void cal_abort_(const char* why);
+  const char* unit_() const { return cal_.kind == CalKind::CURRENT ? "mA" : "V"; }
+
+  static void cmd_meas_(void* ctx, int argc, char** argv);
+  static void cmd_power_(void* ctx, int argc, char** argv);
+  static void cmd_cal_(void* ctx, int argc, char** argv);
+
+  hal::BoardIO& board_;
+  hal::Clock& clock_;
+  hal::KvStore& kv_;
+  hal::Console& con_;
+  AppConfig cfg_;
+  Meas meas_;
+  BoardLoopPowerIO lpio_;
+  hart::LoopPower loop_;
+  WriteSwitch wsw_;
+  Cli cli_;
+  CalRun cal_;
+  uint32_t t_poll_ = 0, t_activity_ = 0;
+  bool begun_ = false;
+};
+
+}  // namespace app

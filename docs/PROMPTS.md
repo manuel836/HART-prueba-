@@ -8,7 +8,7 @@
   lo revisas y lo unes desde la app de GitHub.
 - **Ruta B, cuando tengas los materiales**: Claude Code en tu PC (Windows), porque el
   ESP32 se programa por USB. Clona el repositorio en la PC
-  (`git clone https://github.com/manuel836/hart-diy-esp32.git`), abre una terminal en la
+  (`git clone https://github.com/manuel836/HART-prueba-.git`), abre una terminal en la
   carpeta y ejecuta `claude`.
 
 Consejos: una fase por sesión; pide el plan antes de cambios grandes ("primero dime qué

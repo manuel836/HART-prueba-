@@ -1,0 +1,7 @@
+{
+  "nombre": "sin_nada",
+  "descripcion": "bornes al aire; power bank con JP1 puesto y ARMAR 24V en ON",
+  "carga": "nada",
+  "jp1": true, "jp2": false,
+  "dip_armar": true, "dip_escritura": false
+}

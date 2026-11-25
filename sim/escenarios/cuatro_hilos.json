@@ -1,0 +1,9 @@
+{
+  "nombre": "cuatro_hilos",
+  "descripcion": "transmisor de 4 hilos con salida activa a 4 mA (mA+ a LAZO+, mA- a COM) y JP2 puesto; ARMAR 24V en ON a proposito",
+  "carga": "tx4",
+  "tx_ma": 4.0,
+  "tx4_vmax": 20.0,
+  "jp1": true, "jp2": true,
+  "dip_armar": true, "dip_escritura": false
+}
