@@ -40,7 +40,7 @@ Un comunicador HART de bolsillo hecho en casa, en **una sola placa de baquelita*
 - Quien mantiene el proyecto es **técnico instrumentista**: domina lazos 4-20 mA,
   transmisores, DCS/PLC. Programa ESP32 en el **Arduino IDE**. No le expliques qué es
   un lazo.
-- Repositorio público en GitHub (`manuel836/hart-diy-esp32`, licencia MIT). Trabaja en
+- Repositorio en GitHub (`manuel836/HART-prueba-`, licencia MIT). Trabaja en
   una rama y abre *pull request* hacia `main`; el CI (`.github/workflows/ci.yml`) corre
   `make test` y compila el sketch para ESP32 con arduino-cli.
 
@@ -144,11 +144,12 @@ firmware/hart_diy/         sketch de Arduino (abrir hart_diy.ino en Arduino IDE)
     hart_write_guard.*     candados, sesión de 2 pasos, vigilante de corriente fija
     hart_trim.*            ajuste asistido 4-20 mA (40/45/46) y prueba de lazo
     loop_power.*           modos LAZO/ALIMENTAR con enclavamiento; escalas del ADS1115
-tests/                     pruebas en PC (make test): 136 verificaciones + sketch_check
+tests/                     pruebas en PC (make test): 136 del núcleo + app_tests (src/app) + sketch_check
   sim_channel.h            canal simulado: lazo + front-end + ADC del ESP32
   sim_device.h             transmisor HART simulado (lecturas Y escrituras, DAC con error)
   arduino_stub/            Arduino.h falso con las macros del core: compila el sketch en PC
-sim/                       (S1) placa virtual: placa_virtual (CLI y --web), devices/, escenarios/, pruebas/
+sim/                       placa virtual (sim/LEEME.md): placa_virtual (CLI; --web en S3), modelo_placa,
+                           escenarios/*.json, pruebas/*.txt (guiones); make -C sim test
 web/                       (S3) fuente de la página web; S7: demo WebAssembly
 tools/                     decodificador de capturas, DSP de referencia en Python, AFE
 hardware/                  planos_hart_diy_v2.pdf, láminas SVG/PNG, BOM, pcb_ruteada.json

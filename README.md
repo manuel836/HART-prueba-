@@ -1,6 +1,6 @@
 # Comunicador HART DIY v2 "todo en uno" (ESP32, sin módem HART)
 
-[![CI](https://github.com/manuel836/hart-diy-esp32/actions/workflows/ci.yml/badge.svg)](https://github.com/manuel836/hart-diy-esp32/actions/workflows/ci.yml)
+[![CI](https://github.com/manuel836/HART-prueba-/actions/workflows/ci.yml/badge.svg)](https://github.com/manuel836/HART-prueba-/actions/workflows/ci.yml)
 [![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
 ![Hardware: sin probar](https://img.shields.io/badge/hardware-sin%20probar-orange.svg)
 
@@ -36,8 +36,9 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
 |---|---|
 | `hardware/planos_hart_diy_v2.pdf` | **Planos**: esquemático (2 hojas), PCB 1:1 para planchado, montaje, conexiones de los 4 modos, BOM |
 | `hardware/` | SVG/PNG de cada lámina, `BOM.csv`, `pcb_ruteada.json`, `scripts/` que generan todo, `sim/` (ngspice) |
-| `firmware/hart_diy/` | Sketch de Arduino. `src/hart/` = núcleo del módem, protocolo, escritura con candados, ajuste 4-20 mA y alimentación de lazo (verificado en PC) |
-| `tests/` | Pruebas en PC del núcleo con canal y transmisor simulados (`make test`) |
+| `firmware/hart_diy/` | Sketch de Arduino. `src/hart/` = núcleo del módem, protocolo, escritura con candados, ajuste 4-20 mA y alimentación de lazo (verificado en PC); `src/hal/` = interfaces de hardware; `src/app/` = aplicación portable (medición, relevador, CLI) |
+| `tests/` | Pruebas en PC del núcleo y de la aplicación con canal y transmisor simulados (`make test`) |
+| `sim/` | **Placa virtual**: la misma aplicación sobre un modelo eléctrico de la placa, con escenarios y guiones de aceptación (`make -C sim test`, ver [`sim/LEEME.md`](sim/LEEME.md)) |
 | `tools/` | Decodificador de capturas, simulador y análisis en Python, simulación del front-end |
 | `docs/` | Plan por fases, prompts para Claude Code, simulación (placa virtual), guía de compras y armado, hardware, protocolo, seguridad |
 | `CLAUDE.md` | Contexto del proyecto para Claude Code (reglas de seguridad incluidas) |
@@ -46,7 +47,7 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
 
 1. **Sin ninguna pieza (Ruta A)**: abre este repositorio en Claude Code (en la web,
    incluso desde el teléfono, o en tu PC con
-   `git clone https://github.com/manuel836/hart-diy-esp32.git`) y pega el *prompt
+   `git clone https://github.com/manuel836/HART-prueba-.git`) y pega el *prompt
    inicial* de [`docs/PROMPTS.md`](docs/PROMPTS.md). Todo se desarrolla y se prueba en
    la placa virtual.
 2. **Compra los materiales** con la lista de [`docs/guia_fisica.md`](docs/guia_fisica.md)
@@ -64,6 +65,9 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
   largo), transacciones completas maestro↔transmisor simulado, constructores y códigos de
   respuesta de escritura, candados de escritura, ajuste 4-20 mA asistido contra un DAC
   simulado con error, y enclavamientos de la alimentación de lazo.
+- ✅ Placa virtual (S1): medición con el ADS1115 simulado con errores, calibración de 2
+  puntos, relevador K1 y todos los enclavamientos (lazo vivo, 4 hilos, corto, ADS1115
+  caído, ARMAR 24V en OFF, apagado automático) en `sim/pruebas/s1_enclavamientos.txt`.
 - ✅ Etapa de 24 V y ruta HART completa simuladas con ngspice (`hardware/sim/`): voltaje
   en bornes a 4–20 mA, límite en corto (~31 mA), rechazo del rizo del elevador, y
   carga/señal HART en los modos LAZO, ALIMENTAR y 4 HILOS.
@@ -87,7 +91,7 @@ pieza. Después se arma el hardware ([`docs/guia_fisica.md`](docs/guia_fisica.md
 | Ruta A: simulación | Estado |
 |---|---|
 | S0. Núcleo del módem, protocolo, escritura con candados, alimentación de lazo (probado en PC) | ✅ |
-| S1. Interfaces de hardware y placa virtual: medición, relevador, enclavamientos | ⏳ |
+| S1. Interfaces de hardware y placa virtual: medición, relevador, enclavamientos | ✅ |
 | S2. Canal HART virtual y maestro HART | ⏳ |
 | S3. Interfaz web y API | ⏳ |
 | S4. Ajustes y calibración | ⏳ |

@@ -109,9 +109,16 @@ Todo lo físico se cambia por comandos que solo existen en la simulación:
 
 ```
 sim escenario <nombre>         sim dip escritura on|off     sim dip armar on|off
-sim jp1 on|off   sim jp2 on|off   sim fuente <V>|off        sim falla corto|abierto|externo <V>|ads|ninguna
+sim jp1 on|off   sim jp2 on|off   sim fuente <V>|off        sim falla corto|abierto|externo <V>|ads|alreves|ninguna
 sim pv <equipo> <valor>        sim ruido <mVpp>             sim tiempo x10|x1|paso <ms>
+sim tx <mA>                    sim medir                    sim estado      sim reiniciar
 ```
+
+`sim tx` fija la corriente del transmisor (o de la salida de 4 hilos); `sim medir` es el
+multímetro patrón (valores reales del modelo, para calibrar); `sim estado` muestra K1,
+LED1, VSUP, puentes e interruptores; `sim reiniciar` reinicia el ESP32 conservando los
+ajustes guardados. `sim pv` y `sim ruido` llegan con el canal HART (S2). Uso y formato de
+los guiones: [`sim/LEEME.md`](../sim/LEEME.md).
 
 ### 3.5 Escenarios (`sim/escenarios/*.json`)
 
