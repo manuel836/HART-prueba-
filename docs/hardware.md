@@ -92,7 +92,7 @@ del DCS; en los demás la pone la placa (R22 + R23 = 250 Ω).
 1. Tarjeta de **147.3 × 116.8 mm**: compra baquelita de **15 × 15 cm** (o 15 × 20 cm).
 2. Imprime la página de cobre del PDF **a tamaño real (100 %, sin "ajustar a página")**
    con impresora **láser**, o saca una **fotocopia láser** en papel couché/fotográfico.
-   Una impresora de inyección de tinta (como la Epson L3150) no sirve para planchar:
+   Una impresora de inyección de tinta no sirve para planchar:
    imprime el PDF en papel normal y llévalo a una copiadora láser.
 3. Verifica con regla la barra de escala de 50 mm y el tamaño de la tarjeta.
 4. **No espejes** la impresión: el texto "HART DIY v2.0" se ve al revés en el papel y
@@ -134,17 +134,17 @@ Sin ESP32, sin U1/U2/U4, **JP1 quitado, SW1 ambos en OFF**:
 1. Continuidad: 5V–GND, 3V3–GND y VSUP(TP6)–GND **sin corto**; LAZO+ y LAZO− a GND
    **abiertos**; LAZO+ a LAZO− abierto.
 
-Con el ESP32 (firmware de la Fase 0 o 1, que deja GPIO19 en bajo), power bank:
+Con el ESP32 (el firmware ya desarrollado en la Ruta A; deja GPIO19 en bajo), power bank:
 2. TP7 (5V) ≈ 4.8–5.1 V; 3V3 ≈ 3.3 V; **TP3 (VREF) = 1.32 V ± 0.03 V**; LED1 apagado.
 3. Pon **JP1**: **TP6 ≈ 23.7 V** (24 V menos D7). Bornes LAZO: 0 V (K1 en reposo).
 4. Coloca U1, U2 y el ADS1115. TP1 (ADC) ≈ 1.32 V; TP5 (LOOP_A) ≈ 0 V; TP2 (T) ≈ 1.3 V.
-5. Fase 1 de `docs/PLAN.md`: resistencia de 250 Ω entre LAZO+ y LAZO−, `fs`, `level`,
+5. H3 de `docs/PLAN.md`: resistencia de 250 Ω entre LAZO+ y LAZO−, `fs`, `level`,
    `tone 1200 2000` (≈ 0.4 Vpp en los bornes), `selftest` 100/100.
-6. Fase 1b: `meas` con los bornes al aire ≈ 0 mA y 0 V. **SW1-2 ARMAR en ON** y
+6. Medición y relevador: `meas` con los bornes al aire ≈ 0 mA y 0 V. **SW1-2 ARMAR en ON** y
    `power on` sin nada conectado: LED1 encendido, ≈ 23 V en bornes y aviso "no circula
    corriente". `power off`.
 7. Con un transmisor conectado: `power on` → la corriente de `meas` debe coincidir con
-   un multímetro en serie. Luego `scan` / `info` (Fase 2).
+   un multímetro en serie. Luego `scan` / `info` (H4).
 
 ## 7. Calibración
 

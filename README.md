@@ -1,5 +1,18 @@
 # Comunicador HART DIY v2 "todo en uno" (ESP32, sin módem HART)
 
+[![CI](https://github.com/manuel836/hart-diy-esp32/actions/workflows/ci.yml/badge.svg)](https://github.com/manuel836/hart-diy-esp32/actions/workflows/ci.yml)
+[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
+![Hardware: sin probar](https://img.shields.io/badge/hardware-sin%20probar-orange.svg)
+
+> **In English:** a DIY HART communicator for 4-20 mA transmitters built around an
+> ESP32 DevKit, with no commercial HART modem: the Bell 202 FSK modem runs in software
+> (ADC to receive, DAC to transmit). One single-sided home-etched board also powers
+> the transmitter from a USB power bank (5 V → 24 V boost, current limit, built-in
+> 250 Ω HART resistor), measures loop mA and terminal voltage, and can sit in parallel
+> with a live DCS/PLC loop. Reading works over Wi-Fi from a phone; writing is guarded by
+> a hardware switch and a two-step confirmation. Docs and code comments are in Spanish.
+> Status: firmware core verified in PC tests and SPICE; hardware not built yet.
+
 Lee y, cuando lo necesites, **escribe** transmisores 4-20 mA con HART (HART 5/6/7)
 usando un **ESP32 DevKit V1** y una sola baquelita de una cara hecha en casa. El módem
 Bell 202 se hace **por software** en el ESP32 (ADC para recibir, DAC para transmitir).
@@ -15,7 +28,9 @@ La misma placa, sin resistencias externas:
 
 Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
 
-## Qué hay en este paquete
+![Montaje de la placa (vista del lado de componentes)](hardware/pcb_montaje.png)
+
+## Qué hay en este repositorio
 
 | Carpeta | Contenido |
 |---|---|
@@ -24,21 +39,23 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
 | `firmware/hart_diy/` | Sketch de Arduino. `src/hart/` = núcleo del módem, protocolo, escritura con candados, ajuste 4-20 mA y alimentación de lazo (verificado en PC) |
 | `tests/` | Pruebas en PC del núcleo con canal y transmisor simulados (`make test`) |
 | `tools/` | Decodificador de capturas, simulador y análisis en Python, simulación del front-end |
-| `docs/` | Plan por fases, prompts para Claude Code, hardware, protocolo, seguridad |
+| `docs/` | Plan por fases, prompts para Claude Code, simulación (placa virtual), guía de compras y armado, hardware, protocolo, seguridad |
 | `CLAUDE.md` | Contexto del proyecto para Claude Code (reglas de seguridad incluidas) |
 
 ## Inicio rápido
 
-1. **Fabrica la placa**: imprime la página 4 de `hardware/planos_hart_diy_v2.pdf` en
-   láser (o fotocopia láser) al 100 % sobre baquelita de 15 × 15 cm, plánchala y
-   grábala. Arma con la página 5 y `docs/hardware.md` (ajusta el MT3608 a 24.0 V antes
-   de soldarlo).
-2. **Abre Claude Code** en esta carpeta (`claude`) y pega el *prompt inicial* de
-   `docs/PROMPTS.md`. Instalará lo que falte, correrá las pruebas y subirá el firmware
-   de la Fase 0 a tu ESP32.
-3. Sigue las fases de `docs/PLAN.md`: drivers HART → medición y relevador → maestro
-   HART → interfaz web → calibración → escritura con candados. Prueba siempre primero en
-   banco (modo ALIMENTAR).
+1. **Sin ninguna pieza (Ruta A)**: abre este repositorio en Claude Code (en la web,
+   incluso desde el teléfono, o en tu PC con
+   `git clone https://github.com/manuel836/hart-diy-esp32.git`) y pega el *prompt
+   inicial* de [`docs/PROMPTS.md`](docs/PROMPTS.md). Todo se desarrolla y se prueba en
+   la placa virtual.
+2. **Compra los materiales** con la lista de [`docs/guia_fisica.md`](docs/guia_fisica.md)
+   (componentes, herramienta y consumibles).
+3. **Fabrica la placa**: imprime la página 4 de `hardware/planos_hart_diy_v2.pdf` en
+   fotocopia láser al 100 % sobre baquelita de 15 × 15 cm, plánchala y grábala. Arma con
+   la página 5 y `docs/hardware.md` (ajusta el MT3608 a 24.0 V antes de soldarlo).
+4. **Ruta B**: con los prompts de `docs/PROMPTS.md`: ESP32 solo, puesta en marcha,
+   primer transmisor y calibración. Prueba siempre primero en banco (modo ALIMENTAR).
 
 ## Qué está verificado y qué no
 
@@ -56,6 +73,37 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
   del ESP32, interfaz web y pruebas con transmisores reales. El hardware v2 no se ha
   armado todavía: sigue la puesta en marcha paso a paso de `docs/hardware.md`.
 
+## Estado y siguientes pasos
+
+El desarrollo sigue las fases de [`docs/PLAN.md`](docs/PLAN.md) y se hace con
+[Claude Code](https://claude.com/claude-code) (`CLAUDE.md` tiene el contexto, las reglas y
+el flujo). Cada push y cada *pull request* corre el CI: las pruebas en PC y la
+compilación real del sketch para ESP32.
+
+Se trabaja **simulación primero**: todo el firmware se desarrolla y se prueba en la PC
+contra una placa virtual ([`docs/simulacion.md`](docs/simulacion.md)), sin ninguna
+pieza. Después se arma el hardware ([`docs/guia_fisica.md`](docs/guia_fisica.md)).
+
+| Ruta A: simulación | Estado |
+|---|---|
+| S0. Núcleo del módem, protocolo, escritura con candados, alimentación de lazo (probado en PC) | ✅ |
+| S1. Interfaces de hardware y placa virtual: medición, relevador, enclavamientos | ⏳ |
+| S2. Canal HART virtual y maestro HART | ⏳ |
+| S3. Interfaz web y API | ⏳ |
+| S4. Ajustes y calibración | ⏳ |
+| S5. Escritura, prueba de lazo y ajuste 4-20 mA | ⏳ |
+| S6. Drivers del ESP32 (compilados) | ⏳ |
+| S7. Demo en el navegador (opcional) | ⏳ |
+
+| Ruta B: hardware | Estado |
+|---|---|
+| H0–H2. Compras, ESP32 solo, fabricar y armar la placa | ⏳ |
+| H3–H5. Puesta en marcha, primer transmisor, calibración y escritura reales | ⏳ |
+
+¿Armaste la placa o probaste con algún transmisor? Abre un *issue* con la plantilla
+"Reporte de prueba o problema": es la ayuda más valiosa ahora. Para contribuir con
+código, lee [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## Alternativas consideradas
 
 | Opción | Costo | Por qué no (o cuándo sí) |
@@ -66,7 +114,13 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
 
 ## Seguridad
 
-Lee `docs/seguridad.md`. Resumen: herramienta no certificada; nunca en áreas
+Lee [`docs/seguridad.md`](docs/seguridad.md). Resumen: herramienta no certificada; nunca en áreas
 clasificadas; en planta solo con permiso, en modo LAZO con ARMAR 24V apagado y
 empezando en modo escucha; la escritura tiene un interruptor físico y confirmación en
 2 pasos.
+
+## Licencia
+
+[MIT](LICENSE): puedes usar, modificar y compartir el código, los planos y la
+documentación, incluso con fines comerciales, conservando el aviso de copyright. Se
+entrega **sin garantía de ningún tipo**: tú eres responsable de cómo y dónde lo usas.
