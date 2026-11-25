@@ -144,11 +144,12 @@ firmware/hart_diy/         sketch de Arduino (abrir hart_diy.ino en Arduino IDE)
     hart_write_guard.*     candados, sesión de 2 pasos, vigilante de corriente fija
     hart_trim.*            ajuste asistido 4-20 mA (40/45/46) y prueba de lazo
     loop_power.*           modos LAZO/ALIMENTAR con enclavamiento; escalas del ADS1115
-tests/                     pruebas en PC (make test): 138 del núcleo + app_tests (src/app) + sketch_check
+tests/                     pruebas en PC (make test): 138 del núcleo + app_tests + master_tests + sketch_check
   sim_channel.h            canal simulado: lazo + front-end + ADC del ESP32
-  sim_device.h             transmisor HART simulado (lecturas Y escrituras, DAC con error)
+  sim_device.h             incluye sim/devices/sim_device.h (transmisor HART simulado)
   arduino_stub/            Arduino.h falso con las macros del core: compila el sketch en PC
 sim/                       placa virtual (sim/LEEME.md): placa_virtual (CLI; --web en S3), modelo_placa,
+                           canal_hart (bus HART en modo bytes, equipos, DCS), devices/sim_device.h,
                            escenarios/*.json, pruebas/*.txt (guiones); make -C sim test
 web/                       (S3) fuente de la página web; S7: demo WebAssembly
 tools/                     decodificador de capturas, DSP de referencia en Python, AFE

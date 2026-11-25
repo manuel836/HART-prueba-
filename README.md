@@ -65,6 +65,9 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
   largo), transacciones completas maestro↔transmisor simulado, constructores y códigos de
   respuesta de escritura, candados de escritura, ajuste 4-20 mA asistido contra un DAC
   simulado con error, y enclavamientos de la alimentación de lazo.
+- ✅ Maestro HART (S2a, modo bytes): escuchar antes de hablar y turno con el DCS (0 choques),
+  reintentos, eco, preámbulos, burst, multidrop y HART 5/6/7; `scan`, `info`, `pv`, `status`,
+  `raw` (solo lecturas), `sniff` y 1000 transacciones sin fallas (`sim/pruebas/s2_maestro.txt`).
 - ✅ Placa virtual (S1): medición con el ADS1115 simulado con errores, calibración de 2
   puntos, relevador K1 y todos los enclavamientos (lazo vivo, 4 hilos, corto, ADS1115
   caído, ARMAR 24V en OFF, apagado automático) en `sim/pruebas/s1_enclavamientos.txt`.
@@ -92,7 +95,7 @@ pieza. Después se arma el hardware ([`docs/guia_fisica.md`](docs/guia_fisica.md
 |---|---|
 | S0. Núcleo del módem, protocolo, escritura con candados, alimentación de lazo (probado en PC) | ✅ |
 | S1. Interfaces de hardware y placa virtual: medición, relevador, enclavamientos | ✅ |
-| S2. Canal HART virtual y maestro HART | ⏳ |
+| S2. Canal HART virtual y maestro HART (S2a modo bytes ✅; S2b modo analógico ⏳) | ⏳ |
 | S3. Interfaz web y API | ⏳ |
 | S4. Ajustes y calibración | ⏳ |
 | S5. Escritura, prueba de lazo y ajuste 4-20 mA | ⏳ |

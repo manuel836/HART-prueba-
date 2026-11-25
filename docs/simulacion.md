@@ -95,8 +95,8 @@ placa_virtual --script sim/pruebas/s1_enclavamientos.txt   corre un guion y comp
 
 ### 3.3 Transmisores simulados
 
-Se reutiliza `tests/sim_device.h` (lecturas **y** escrituras, DAC con error) movido a un
-lugar compartido (`sim/devices/`) y extendido con: varios equipos (multidrop, direcciones
+Se reutiliza el transmisor simulado de las pruebas (lecturas **y** escrituras, DAC con
+error), ya movido a un lugar compartido (`sim/devices/sim_device.h`) y extendido con: varios equipos (multidrop, direcciones
 1–15), HART 5/6/7, modo burst, protección contra escritura, bloqueo local (código 16),
 ocupado (32), respuestas lentas o ausentes, PV que cambia (rampa y ruido), corriente fija
 y ajuste 4-20 mA que **mueven la corriente del lazo** (la ve el ADS1115 virtual), y un
@@ -112,12 +112,13 @@ sim escenario <nombre>         sim dip escritura on|off     sim dip armar on|off
 sim jp1 on|off   sim jp2 on|off   sim fuente <V>|off        sim falla corto|abierto|externo <V>|ads|alreves|ninguna
 sim pv <equipo> <valor>        sim ruido <mVpp>             sim tiempo x10|x1|paso <ms>
 sim tx <mA>                    sim medir                    sim estado      sim reiniciar
+sim equipos   sim hart <equipo> <falla> ...   sim dcs [on|off]   sim bus [reset]   sim espera
 ```
 
 `sim tx` fija la corriente del transmisor (o de la salida de 4 hilos); `sim medir` es el
 multímetro patrón (valores reales del modelo, para calibrar); `sim estado` muestra K1,
 LED1, VSUP, puentes e interruptores; `sim reiniciar` reinicia el ESP32 conservando los
-ajustes guardados. `sim pv` y `sim ruido` llegan con el canal HART (S2). Uso y formato de
+ajustes guardados. `sim pv` llegó con el canal HART en modo bytes (S2a); `sim ruido`, con el modo analógico (S2b). Uso y formato de
 los guiones: [`sim/LEEME.md`](../sim/LEEME.md).
 
 ### 3.5 Escenarios (`sim/escenarios/*.json`)
