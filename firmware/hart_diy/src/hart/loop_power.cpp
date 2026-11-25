@@ -25,8 +25,12 @@ LoopEvent LoopPower::request_power(uint32_t now) {
   LoopMeasurement m;
   if (!io_.measure(m) || !m.ok) { m_ = m; return LoopEvent::MEAS_FAIL; }
   m_ = m;
-  if (fabsf(m.terminal_v) >= cfg_.live_v) return LoopEvent::LIVE_LOOP_DETECTED;
+  // Primero la corriente: con K1 abierto solo circula por el shunt si algo la empuja por JP2
+  // (salida activa de 4 hilos), y esa misma corriente deja I x 250 ohm en bornes (3 V a 12 mA)
+  // que también pasaría el umbral de lazo vivo. Las dos condiciones se niegan igual; el
+  // orden solo decide cuál mensaje ve el usuario.
   if (fabsf(m.loop_ma) >= cfg_.live_ma) return LoopEvent::ACTIVE_SOURCE_DETECTED;
+  if (fabsf(m.terminal_v) >= cfg_.live_v) return LoopEvent::LIVE_LOOP_DETECTED;
   io_.set_relay(true);
   st_ = St::STARTING; t_on_ = now; over_ = false; warned_open_ = false; warned_low_ = false;
   return LoopEvent::NONE;

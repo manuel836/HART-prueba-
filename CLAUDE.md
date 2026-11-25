@@ -144,7 +144,7 @@ firmware/hart_diy/         sketch de Arduino (abrir hart_diy.ino en Arduino IDE)
     hart_write_guard.*     candados, sesión de 2 pasos, vigilante de corriente fija
     hart_trim.*            ajuste asistido 4-20 mA (40/45/46) y prueba de lazo
     loop_power.*           modos LAZO/ALIMENTAR con enclavamiento; escalas del ADS1115
-tests/                     pruebas en PC (make test): 136 del núcleo + app_tests (src/app) + sketch_check
+tests/                     pruebas en PC (make test): 138 del núcleo + app_tests (src/app) + sketch_check
   sim_channel.h            canal simulado: lazo + front-end + ADC del ESP32
   sim_device.h             transmisor HART simulado (lecturas Y escrituras, DAC con error)
   arduino_stub/            Arduino.h falso con las macros del core: compila el sketch en PC
@@ -221,7 +221,7 @@ hardware/                  planos_hart_diy_v2.pdf, láminas SVG/PNG, BOM, pcb_ru
 
 ## 8. Cómo trabajar (flujo)
 
-1. Antes de cambiar el núcleo: `cd tests && make test` (deben salir 136 OK y el
+1. Antes de cambiar el núcleo: `cd tests && make test` (deben salir 138 OK y el
    `sketch_check` debe decodificar la trama de prueba). Cuando exista `sim/`:
    `make -C sim test` (guiones de escenario) también en verde.
 2. Problemas de señal: comando `cap <segundos>` → `#CAPTURE fs=<Hz medida> n=<N>` +

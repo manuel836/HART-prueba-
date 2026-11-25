@@ -151,16 +151,24 @@
 > sim estado
 ? K1=abierto
 
-== cuatro_hilos a 12 mA: tambien se niega y K1 no cierra
-# OJO: con 12 mA hay 3 V en bornes (12 mA x 250 ohm) y hart::LoopPower revisa primero el
-# voltaje, asi que el mensaje es el de lazo vivo. Es seguro (no alimenta), pero el texto
-# confunde: se corrige en un PR aparte (revisar primero la corriente), con su prueba.
+== cuatro_hilos a 12 y 20 mA: 3 y 5 V en bornes, pero el mensaje sigue siendo el de JP2
+# hart::LoopPower revisa primero la corriente del shunt: I x 250 ohm en bornes no debe
+# confundirse con un lazo vivo.
 > sim tx 12
 > sim tiempo paso 300
 > meas
 ?num I=([-0-9.]+) mA 11.99 12.01
+?num V=([-0-9.]+) V 2.9 3.1
 > power on
-? \[lazo\] hay voltaje en bornes
+? \[lazo\] ya circula corriente con el rele abierto
+! hay voltaje en bornes
+> sim tiempo paso 1000
+> sim estado
+? K1=abierto
+> sim tx 20
+> sim tiempo paso 300
+> power on
+? \[lazo\] ya circula corriente con el rele abierto
 > sim tiempo paso 1000
 > sim estado
 ? K1=abierto
