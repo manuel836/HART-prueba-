@@ -4,6 +4,8 @@
 //
 // S1: meas, power on|off, cal ma|v (2 puntos), DIP ESCRITURA con antirrebote,
 //     LoopPower::poll() cada 100 ms y apagado automático tras LOOP_AUTO_OFF_MIN sin uso.
+// S2: attach_hart() conecta el maestro HART (scan, info, pv, status, raw, bench, sniff,
+//     stats, stop). El LED de la DevKit sigue a la portadora.
 #pragma once
 #include "../../config.h"
 #include "../hal/board_io.h"
@@ -16,6 +18,8 @@
 #include "loop_power_io.h"
 #include "meas.h"
 #include "write_switch.h"
+#include "hart_master.h"
+#include "hart_service.h"
 
 namespace app {
 
@@ -37,6 +41,8 @@ public:
       hal::Console& con, const AppConfig& cfg = default_app_config());
 
   void begin();                    // llamar PRIMERO: K1 abierto, carga la calibración
+  // Conecta el maestro HART (antes o después de begin()). El dueño de los objetos es quien llama.
+  void attach_hart(HartMaster& master, HartService& service);
   void tick();                     // llamar seguido (cada 1–5 ms)
 
   Cli& cli() { return cli_; }
@@ -46,6 +52,7 @@ public:
   bool relay_commanded() const { return lpio_.relay(); }
   bool calibrating() const { return cal_.kind != CalKind::NO_CAL; }
   void note_activity() { t_activity_ = clock_.now_ms(); }   // reinicia el apagado automático
+  HartService* hart() { return hart_svc_; }
 
 private:
   enum class CalKind : uint8_t { NO_CAL, CURRENT, VOLTAGE };
@@ -69,6 +76,7 @@ private:
   static void cmd_meas_(void* ctx, int argc, char** argv);
   static void cmd_power_(void* ctx, int argc, char** argv);
   static void cmd_cal_(void* ctx, int argc, char** argv);
+  static void on_hart_activity_(void* ctx) { static_cast<App*>(ctx)->note_activity(); }
 
   hal::BoardIO& board_;
   hal::Clock& clock_;
@@ -81,6 +89,9 @@ private:
   WriteSwitch wsw_;
   Cli cli_;
   CalRun cal_;
+  HartMaster* hart_master_ = nullptr;
+  HartService* hart_svc_ = nullptr;
+  bool hart_cmds_ = false;
   uint32_t t_poll_ = 0, t_activity_ = 0;
   bool begun_ = false;
 };
