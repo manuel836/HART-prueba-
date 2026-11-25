@@ -1,11 +1,11 @@
 // hart_diy.ino — Comunicador HART DIY v2 "todo en uno" (ESP32 DevKit V1 en la placa de hardware/).
 //
-// ESTADO: Fase 0 (prueba de humo). Este sketch NO toca el lazo todavía:
+// ESTADO: prueba de humo (S0 de la Ruta A; H1 cuando ya haya un ESP32). NO toca el lazo:
 //   - imprime la configuración,
 //   - corre en el propio ESP32 un lazo modulador -> demodulador en memoria
 //     (mismo núcleo verificado en PC) y mide cuánto CPU usa por muestra.
-// Las fases siguientes (drivers ADC/DAC, maestro HART, web) las implementa
-// Claude Code siguiendo docs/PLAN.md.
+// Lo siguiente (placa virtual, maestro HART, web, drivers del ESP32) lo implementa
+// Claude Code siguiendo docs/PLAN.md: primero en simulación, después en hardware.
 #include <Arduino.h>
 #include "config.h"
 #include "src/hart/hart.h"
@@ -42,7 +42,7 @@ void setup() {
   pinMode(PIN_LED_STATUS, OUTPUT);
   pinMode(PIN_WRITE_ENABLE, INPUT_PULLUP);     // SW1-1 ESCRITURA: ON = a GND
 
-  Serial.printf("\nComunicador HART DIY - nucleo v%s - Fase 0 (prueba de humo)\n", HART_CORE_VERSION);
+  Serial.printf("\nComunicador HART DIY - nucleo v%s - prueba de humo\n", HART_CORE_VERSION);
   Serial.printf("Pines: RX ADC=GPIO%d  TX DAC=GPIO%d  TX_EN=GPIO%d  LED=GPIO%d\n",
                 PIN_HART_RX_ADC, PIN_HART_TX_DAC, PIN_HART_TX_EN, PIN_LED_STATUS);
   Serial.printf("Rele K1: GPIO%d (en reposo)  ESCRITURA (SW1-1): GPIO%d = %s\n", PIN_RELAY, PIN_WRITE_ENABLE,
