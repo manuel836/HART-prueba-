@@ -6,9 +6,12 @@ del hardware. Diseño completo en [`docs/simulacion.md`](../docs/simulacion.md).
 
 ```
 firmware/hart_diy/src/hal/   interfaces (BoardIO, MeasIO, Clock, KvStore, Console, HartPhy)
-firmware/hart_diy/src/app/   App: Meas, BoardLoopPowerIO, WriteSwitch, Cli, ajustes
+firmware/hart_diy/src/app/   App: Meas, BoardLoopPowerIO, WriteSwitch, Cli, ajustes,
+                             HartMaster, DeviceCache, HartService (S2)
 sim/hal_sim.h, kv_archivo    las interfaces implementadas en la PC
 sim/modelo_placa.*           modelo eléctrico (valores de SPICE) + ADS1115 virtual con errores
+sim/canal_hart.*             canal HART en modo bytes: bus, PhyBytes, equipos y DCS (S2)
+sim/devices/sim_device.h     transmisor HART simulado (lo comparte tests/)
 sim/placa_virtual.cpp        programa: CLI interactiva y ejecutor de guiones
 sim/escenarios/*.json        qué hay conectado en bornes, puentes e interruptores
 sim/pruebas/*.txt            guiones de aceptación (uno por fase)
@@ -59,6 +62,23 @@ placa virtual: `sim tx 4`), `cal ma 4.000 20.000`, espera el mensaje del punto 1
 el transmisor a 20 mA (`sim tx 20`), `cal sig`. Si los puntos quedan muy juntos o la
 ganancia sale fuera de 0.5–1.5, no se guarda y se explica por qué.
 
+## Comandos HART de la placa (S2)
+
+Todos son de **lectura**: el maestro solo manda comandos de lectura conocidos
+(`is_known_read_command()`); las escrituras llegan en S5, con sus candados. Las
+operaciones no bloquean: el resultado sale cuando termina (en un guion, usa `sim espera`).
+
+| Comando | Qué hace |
+|---|---|
+| `scan [max]` | busca equipos en las direcciones 0..max (por defecto solo la 0, como un comunicador de mano) |
+| `info [dir]` | fabricante, tipo, ID, TAG, TAG largo, descriptor, fecha, mensaje, rango, unidades, amortiguamiento, protección, sensor |
+| `pv [dir]` | PV, corriente y % que reporta el equipo, contra los mA que mide la placa |
+| `status [dir]` | estado adicional (cmd 48) y estado del equipo |
+| `raw <dir> <cmd> [hex]` | manda una lectura y muestra la respuesta; rechaza escrituras y lo que no sea lectura conocida |
+| `bench <n> [dir]` | n lecturas seguidas del cmd 3: % a la primera, % con reintentos, fallas por tipo |
+| `sniff on\|off` | modo escucha: muestra todas las tramas del lazo y la placa NO transmite |
+| `stats` / `stop` | estadísticas del maestro / cancela la operación en curso |
+
 ## Comandos de simulación
 
 | Comando | Qué hace |
@@ -74,6 +94,17 @@ ganancia sale fuera de 0.5–1.5, no se guarda y se explica por qué.
 | `sim tx <mA>` | corriente del transmisor de 2 hilos (o de la salida de 4 hilos) |
 | `sim tiempo paso <ms>` | avanza el reloj virtual (guiones) |
 | `sim tiempo x1\|x10\|x<n>` | velocidad del reloj en modo interactivo |
+| `sim espera [max_ms]` | avanza el reloj hasta que termina la operación HART en curso |
+| `sim equipos` | equipos HART del escenario: dirección, TAG, PV, salida en mA, fallas, contadores |
+| `sim pv <equipo> <valor>` | PV de un equipo (su corriente la sigue; libera la salida forzada) |
+| `sim hart <equipo> sin_respuesta\|burst\|protegido\|bloqueo on\|off` | fallas y modos del equipo |
+| `sim hart <equipo> checksum\|ocupado <n>` | las siguientes n respuestas con checksum malo / código 32 |
+| `sim hart <equipo> lento <ms>` | tiempo de respuesta del equipo (normal 20 ms; STO = 256.7 ms) |
+| `sim dcs [on\|off]` | maestro primario del escenario: transacciones, OK, fallas, reintentos |
+| `sim bus [reset]` | tramas en el lazo y **choques** (dos transmisiones encimadas) |
+
+Con equipos HART en el escenario, `sim tx <mA>` fuerza la salida del equipo 1 (como el
+transmisor en prueba de lazo desde sus botones) y `sim pv 1 <valor>` la libera.
 
 ## Escenarios
 
@@ -83,12 +114,27 @@ ganancia sale fuera de 0.5–1.5, no se guarda y se explica por qué.
 | `banco_hart7` | transmisor de 2 hilos a 12 mA (arranque 10.5 V), modo ALIMENTAR con power bank |
 | `lazo_vivo` | lazo del DCS de 24 V + 250 Ω con el transmisor a 12 mA; ARMAR en ON **a propósito** |
 | `cuatro_hilos` | salida activa de 4 hilos a 4 mA con JP2 puesto; ARMAR en ON a propósito |
-| `fallas` | como `banco_hart7`, para inyectar fallas con `sim falla ...` |
+| `fallas` | transmisor de 2 hilos (sin HART), para inyectar fallas con `sim falla ...` |
+| `multidrop` | 3 transmisores HART 7 en las direcciones 1, 2 y 3, cada uno fijo en 4 mA |
+| `burst` | transmisor HART 7 en modo burst (cmd 3) con la PV en rampa |
+| `banco_hart5_temp` | transmisor de temperatura HART 5 (cmd 0 de 12 bytes, sin TAG largo) |
+| `protegido` | 2 equipos: uno protegido contra escritura y otro con bloqueo local (para S5) |
+
+En `banco_hart7` el transmisor es HART 7 (`PT-101`, PV 500 kPa = 12 mA); en `lazo_vivo`
+es `FT-205` y el DCS (maestro primario) lo lee cada segundo.
 
 Claves del JSON: `carga` (`nada`, `tx2`, `tx4`, `lazo_vivo`), `tx_ma`, `tx_vmin`,
 `tx4_vmax`, `dcs_v`, `dcs_ohm`, `jp1`, `jp2`, `dip_armar`, `dip_escritura`,
 `fuente_ext_v`, `usb`, `semilla` y, opcional, `placa` con los errores de la placa:
 `shunt_ohm`, `divisor`, `ads_gan_ma`, `ads_off_ma`, `ads_gan_v`, `ads_off_v`, `ads_ruido`.
+
+Equipos HART (`equipos`: lista): `tag`, `descriptor`, `mensaje`, `tag_largo`, `poll`,
+`hart` (5/6/7), `fabricante`, `tipo`, `id`, `preambulos`, `pv`, `unidades`, `lrv`, `urv`,
+`amortiguamiento`, `sv`, `unidades_sv`, `sensor_lo`, `sensor_hi`, `serie_sensor`,
+`span_minimo`, `corriente_lazo`, `dac_a`, `dac_b` (error de su salida analógica),
+`demora_ms`, `burst`, `burst_cmd`, `protegido`, `bloqueo`, `pv_rampa`, `pv_ruido`. La
+corriente del lazo es la suma de las salidas de los equipos, y un equipo sin
+alimentación no contesta. Maestro primario: `dcs` con `periodo_ms`, `cmd` y `poll`.
 
 ## Guiones (`pruebas/*.txt`)
 
@@ -119,3 +165,18 @@ M fallas` y sale con código 1 si algo falló (así lo usa el CI).
   offset, ruido de ±2 cuentas (repetible) y saturación del PGA (±0.256 V = 25.6 mA).
 - No modela (queda para la Ruta B): el tiempo de operación del relevador, la
   temperatura de Q1, ni que el ADS1115 real necesita sus entradas entre GND y VDD.
+
+## Canal HART en modo bytes (S2)
+
+- 11 bits por carácter a 1200 bps = 9.17 ms; 2 bits de portadora antes y 1 después.
+- Un receptor detecta la portadora 2.5 ms después de que empieza y la suelta 1 ms después
+  de que termina. Todos oyen todo, incluido quien transmite (el eco propio).
+- Si dos transmisiones se enciman se cuenta un **choque** (`sim bus`) y los bytes
+  encimados llegan con error de marco.
+- Turno entre maestros (`config.h`): tras una respuesta al otro maestro, o un burst con
+  nuestro bit, tenemos el turno dentro de RT2 (74 ms); tras una respuesta a nosotros
+  dejamos pasar RT2 + 10 ms; sin turno, silencio de RT1 (376 ms el secundario, 303 ms el
+  primario, que por eso siempre gana). El DCS simulado sigue las mismas reglas desde el
+  lado del primario, con código propio (no comparte nada con `app::HartMaster`).
+- Un equipo en burst manda su trama tras RT2 de silencio y alterna el bit de maestro.
+- El modo analógico (FSK con ruido y hum, `fs`, `level`, `cap`, `tone`, `selftest`) llega en S2b.

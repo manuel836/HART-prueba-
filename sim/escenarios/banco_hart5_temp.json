@@ -1,0 +1,15 @@
+{
+  "nombre": "banco_hart5_temp",
+  "descripcion": "banco en ALIMENTAR con un transmisor de temperatura HART 5 (cmd 0 de 12 bytes, sin TAG largo)",
+  "carga": "tx2",
+  "tx_vmin": 11.0,
+  "jp1": true, "jp2": false,
+  "dip_armar": true, "dip_escritura": false,
+  "equipos": [
+    { "tag": "TT-120", "descriptor": "TEMP REACTOR 1", "mensaje": "PT100 3 HILOS",
+      "poll": 0, "hart": 5, "fabricante": 38, "tipo": 12, "id": 655360, "preambulos": 5,
+      "pv": 85.3, "unidades": 32, "lrv": 0.0, "urv": 200.0, "amortiguamiento": 2.0,
+      "sv": 24.1, "unidades_sv": 32, "sensor_lo": -200.0, "sensor_hi": 850.0, "serie_sensor": 120,
+      "dac_a": 1.0005, "dac_b": 0.005 }
+  ]
+}

@@ -1,7 +1,8 @@
 // placa_virtual.cpp — La placa HART DIY v2 simulada en la PC (docs/simulacion.md §3).
 //
 // Corre la MISMA app::App que correrá el ESP32, sobre el modelo eléctrico del lazo, un
-// ADS1115 con errores, interruptores, puentes y un reloj virtual.
+// ADS1115 con errores, interruptores, puentes, un reloj virtual y (S2) el canal HART en
+// modo bytes con transmisores simulados y un maestro primario (DCS).
 //
 //   placa_virtual [--escenario <nombre|archivo.json>] [--kv <ajustes.json>]
 //                                                    CLI interactiva (tiempo real)
@@ -31,6 +32,7 @@
 #include <vector>
 #include "../firmware/hart_diy/src/app/app.h"
 #include "../firmware/hart_diy/src/app/cli.h"
+#include "canal_hart.h"
 #include "hal_sim.h"
 #include "json_mini.h"
 #include "modelo_placa.h"
@@ -41,6 +43,22 @@ static bool on_off(const char* s, bool& out) {
   if (app::str_eq(s, "on") || app::str_eq(s, "si") || app::str_eq(s, "puesto")) { out = true; return true; }
   if (app::str_eq(s, "off") || app::str_eq(s, "no") || app::str_eq(s, "quitado")) { out = false; return true; }
   return false;
+}
+
+// El "ESP32" de la placa virtual: la App y sus piezas HART. Se recrea en cada reinicio.
+struct Firmware {
+  Firmware(hal::BoardIO& io, hal::MeasIO& ads, hal::Clock& reloj, hal::KvStore& kv, hal::Console& con,
+           hal::HartPhy& phy)
+      : app(io, ads, reloj, kv, con), master(phy), svc(master, cache, con) {}
+  app::App app;
+  app::HartMaster master;
+  app::DeviceCache cache;
+  app::HartService svc;
+};
+
+static void copiar(char* dst, size_t n, const std::string& s) {
+  std::strncpy(dst, s.c_str(), n - 1);
+  dst[n - 1] = '\0';
 }
 
 class Placa {
@@ -79,6 +97,60 @@ public:
     e.err.ads_gan_v = j.num("placa.ads_gan_v", e.err.ads_gan_v);
     e.err.ads_off_v = j.num("placa.ads_off_v", e.err.ads_off_v);
     e.err.ads_ruido = j.num("placa.ads_ruido", e.err.ads_ruido);
+
+    // Lo HART: el canal, los equipos y el DCS se arman de nuevo con cada escenario
+    fw_.reset();
+    dcs_.reset();
+    equipos_.clear();
+    bus_.reset(new BusHart());
+    phy_.reset(new PhyBytes(*bus_));
+    int ne = (int)j.num("equipos.#", 0);
+    for (int i = 0; i < ne; i++) {
+      std::string p = "equipos." + std::to_string(i) + ".";
+      Device d;
+      d.poll = (uint8_t)j.num(p + "poll", 0);
+      d.hart_rev = (uint8_t)j.num(p + "hart", 7);
+      d.mfr = (uint8_t)j.num(p + "fabricante", d.mfr);
+      d.dev_type = (uint8_t)j.num(p + "tipo", d.dev_type);
+      d.dev_id = (uint32_t)j.num(p + "id", d.dev_id);
+      d.preambles = (uint8_t)j.num(p + "preambulos", d.preambles);
+      d.resp_preambles = d.preambles;
+      copiar(d.tag, sizeof d.tag, j.texto(p + "tag", d.tag));
+      copiar(d.desc, sizeof d.desc, j.texto(p + "descriptor", d.desc));
+      copiar(d.msg, sizeof d.msg, j.texto(p + "mensaje", ""));
+      copiar(d.long_tag, sizeof d.long_tag, j.texto(p + "tag_largo", d.tag));
+      d.pv = (float)j.num(p + "pv", d.pv);
+      d.pv_units = (uint8_t)j.num(p + "unidades", d.pv_units);
+      d.range_units = d.pv_units;
+      d.lrv = (float)j.num(p + "lrv", d.lrv);
+      d.urv = (float)j.num(p + "urv", d.urv);
+      d.damping = (float)j.num(p + "amortiguamiento", d.damping);
+      d.sv = (float)j.num(p + "sv", 25.0);   // temperatura del sensor
+      d.sv_units = (uint8_t)j.num(p + "unidades_sv", d.sv_units);
+      d.sensor_lo = (float)j.num(p + "sensor_lo", d.sensor_lo);
+      d.sensor_hi = (float)j.num(p + "sensor_hi", d.sensor_hi);
+      d.sensor_serial = (uint32_t)j.num(p + "serie_sensor", d.sensor_serial);
+      d.min_span = (float)j.num(p + "span_minimo", d.min_span);
+      d.loop_current_on = j.booleano(p + "corriente_lazo", d.poll == 0);
+      d.dac_a = (float)j.num(p + "dac_a", d.dac_a);
+      d.dac_b = (float)j.num(p + "dac_b", d.dac_b);
+      d.write_protect = j.booleano(p + "protegido", false) ? 1 : 0;
+      d.locked = j.booleano(p + "bloqueo", false);
+      std::unique_ptr<EquipoBus> eq(new EquipoBus(*bus_, d));
+      eq->demora_ms = (uint32_t)j.num(p + "demora_ms", 20);
+      eq->burst = j.booleano(p + "burst", false);
+      eq->burst_cmd = (uint8_t)j.num(p + "burst_cmd", 3);
+      eq->pv_rampa = j.num(p + "pv_rampa", 0);
+      eq->pv_ruido = j.num(p + "pv_ruido", 0);
+      equipos_.push_back(std::move(eq));
+    }
+    if (j.tiene("dcs.periodo_ms")) {
+      dcs_.reset(new MaestroDcs(*bus_));
+      dcs_->periodo_ms = (uint32_t)j.num("dcs.periodo_ms", 1000);
+      dcs_->cmd = (uint8_t)j.num("dcs.cmd", 3);
+      dcs_->poll = (uint8_t)j.num("dcs.poll", 0);
+    }
+
     e_ = e;
     ads_.sembrar((uint32_t)j.num("semilla", 12345));
     escenario_ = j.texto("nombre", nombre);
@@ -91,20 +163,28 @@ public:
   // Reinicio del ESP32 (los ajustes en KvStore sobreviven; lo conectado no cambia)
   void reiniciar() {
     e_.gpio19 = false;
-    app_.reset(new app::App(io_, ads_, reloj_, kv_, con));
-    app_->begin();
-    app_->cli().add("sim", "sim ...", "comandos de la placa virtual (sim help)", cmd_sim_, this);
+    fw_.reset();
+    if (phy_) phy_->reiniciar();
+    fw_.reset(new Firmware(io_, ads_, reloj_, kv_, con, *phy_));
+    fw_->app.attach_hart(fw_->master, fw_->svc);
+    fw_->app.begin();
+    fw_->app.cli().add("sim", "sim ...", "comandos de la placa virtual (sim help)", cmd_sim_, this);
   }
 
   void avanzar(uint32_t ms) {
     for (uint32_t k = 0; k < ms; k++) {
       reloj_.t++;
-      app_->tick();
+      uint64_t us = (uint64_t)reloj_.t * 1000ull;
+      actualizar_equipos_();
+      bus_->avanzar(us);
+      for (auto& eq : equipos_) eq->tick(us);
+      if (dcs_) dcs_->tick(us);
+      fw_->app.tick();
     }
   }
 
   void ejecutar(const std::string& linea) {
-    app_->cli().exec(linea.c_str());
+    fw_->app.cli().exec(linea.c_str());
     // Cambios que destruyen la App: se aplican cuando la CLI ya terminó
     if (!pendiente_escenario_.empty()) {
       std::string n;
@@ -128,6 +208,25 @@ private:
     return dir_ + "/" + nombre + ".json";
   }
 
+  // La corriente del lazo la ponen los equipos; un equipo sin alimentación no contesta.
+  void actualizar_equipos_() {
+    if (equipos_.empty()) return;
+    double i = 0;
+    for (auto& eq : equipos_) i += eq->dev.actual_ma();
+    e_.tx_ma = i;
+    bool alimentado = resolver(e_).i_carga_ma > 1.0;
+    for (auto& eq : equipos_) eq->alimentado = alimentado;
+  }
+
+  EquipoBus* equipo_(const char* s) {
+    float f = 0;
+    if (!app::parse_float(s, f) || f < 1 || f > (float)equipos_.size()) {
+      con.printf("equipo '%s' no existe (1..%u; mira 'sim equipos')\n", s, (unsigned)equipos_.size());
+      return nullptr;
+    }
+    return equipos_[(size_t)f - 1].get();
+  }
+
   static void cmd_sim_(void* ctx, int argc, char** argv) { static_cast<Placa*>(ctx)->sim_(argc, argv); }
 
   void estado_() {
@@ -143,7 +242,22 @@ private:
     if (e_.carga == Carga::LAZO_VIVO) con.printf(" (DCS %.1f V + %.0f ohm, transmisor %.3f mA)", e_.dcs_v, e_.dcs_ohm, e_.tx_ma);
     con.printf("  falla=%s", nombre_falla(e_.falla));
     if (e_.falla == Falla::EXTERNO) con.printf(" (%.1f V)", e_.falla_v);
-    con.printf("  t=%.3f s  escenario=%s\n", reloj_.t / 1000.0, escenario_.c_str());
+    con.printf("  equipos HART=%u  t=%.3f s  escenario=%s\n", (unsigned)equipos_.size(), reloj_.t / 1000.0,
+               escenario_.c_str());
+  }
+
+  void equipos_lista_() {
+    if (equipos_.empty()) { con.write("[sim] no hay equipos HART en este escenario\n"); return; }
+    for (size_t i = 0; i < equipos_.size(); i++) {
+      const EquipoBus& q = *equipos_[i];
+      const Device& d = q.dev;
+      con.printf("[sim] equipo %u: dir %u TAG '%s' HART %u ID %06X  PV=%.3f  salida %.3f mA%s%s%s%s%s%s  "
+                 "peticiones %u respuestas %u bursts %u\n",
+                 (unsigned)(i + 1), d.poll, d.tag, d.hart_rev, (unsigned)d.dev_id, d.pv_now(), d.actual_ma(),
+                 q.alimentado ? "" : "  SIN ALIMENTACION", q.burst ? "  burst" : "", q.sin_respuesta ? "  sin_respuesta" : "",
+                 d.write_protect ? "  protegido" : "", d.locked ? "  bloqueo" : "", d.forced_ma >= 0 ? "  (forzada)" : "",
+                 q.peticiones, q.respuestas, q.bursts);
+    }
   }
 
   void ayuda_() {
@@ -157,9 +271,37 @@ private:
         "  sim jp1|jp2 on|off              puentes BOOST y 4 HILOS\n"
         "  sim fuente <V>|off              FUENTE EXT en J3\n"
         "  sim falla corto|abierto|externo <V>|ads|alreves|ninguna\n"
-        "  sim tx <mA>                     corriente del transmisor (o de la salida de 4 hilos)\n"
+        "  sim tx <mA>                     corriente del transmisor (con equipos HART: la del equipo 1, forzada)\n"
+        "  sim equipos                     equipos HART del escenario\n"
+        "  sim pv <equipo> <valor>         PV de un equipo (su corriente la sigue)\n"
+        "  sim hart <equipo> sin_respuesta|burst|protegido|bloqueo on|off\n"
+        "  sim hart <equipo> checksum|ocupado <n>   las siguientes n respuestas con checksum malo / 'ocupado'\n"
+        "  sim hart <equipo> lento <ms>    tiempo de respuesta del equipo (STO = 256 ms)\n"
+        "  sim dcs [on|off]                maestro primario (DCS) del escenario: estadisticas\n"
+        "  sim bus [reset]                 tramas y choques en el lazo\n"
+        "  sim espera [max_ms]             avanza el reloj hasta que termine la operacion HART\n"
         "  sim tiempo paso <ms>            avanza el reloj virtual\n"
         "  sim tiempo x1|x10|x<n>          velocidad del reloj en modo interactivo\n");
+  }
+
+  void sim_hart_(int argc, char** argv) {
+    if (argc < 4) { con.write("uso: sim hart <equipo> <falla> <valor>   (sim help)\n"); return; }
+    EquipoBus* q = equipo_(argv[2]);
+    if (!q) return;
+    const char* what = argv[3];
+    bool b = false;
+    float f = 0;
+    bool tiene_bool = argc >= 5 && on_off(argv[4], b);
+    bool tiene_num = argc >= 5 && app::parse_float(argv[4], f) && f >= 0;
+    if (app::str_eq(what, "sin_respuesta") && tiene_bool) q->sin_respuesta = b;
+    else if (app::str_eq(what, "burst") && tiene_bool) q->burst = b;
+    else if (app::str_eq(what, "protegido") && tiene_bool) q->dev.write_protect = b ? 1 : 0;
+    else if (app::str_eq(what, "bloqueo") && tiene_bool) q->dev.locked = b;
+    else if (app::str_eq(what, "checksum") && tiene_num) q->danar = (int)f;
+    else if (app::str_eq(what, "ocupado") && tiene_num) q->dev.busy_next = (int)f;
+    else if (app::str_eq(what, "lento") && tiene_num) q->demora_ms = (uint32_t)f;
+    else { con.write("uso: sim hart <equipo> sin_respuesta|burst|protegido|bloqueo on|off | checksum|ocupado <n> | lento <ms>\n"); return; }
+    con.printf("[sim] equipo %s: %s %s\n", argv[2], what, argv[4]);
   }
 
   void sim_(int argc, char** argv) {
@@ -170,6 +312,7 @@ private:
     if (app::str_eq(c, "escenario") && argc >= 3) { pendiente_escenario_ = argv[2]; return; }
     if (app::str_eq(c, "reiniciar")) { pendiente_reinicio_ = true; return; }
     if (app::str_eq(c, "estado")) { estado_(); return; }
+    if (app::str_eq(c, "equipos")) { equipos_lista_(); return; }
     if (app::str_eq(c, "medir")) {
       Nodos n = resolver(e_);
       con.printf("patron: I=%.3f mA (multimetro en serie)  V=%.3f V (en bornes)  I_shunt=%.3f mA\n",
@@ -210,8 +353,44 @@ private:
       return;
     }
     if (app::str_eq(c, "tx") && argc >= 3 && app::parse_float(argv[2], f) && f >= 0 && f <= 40) {
-      e_.tx_ma = f;
-      con.printf("[sim] transmisor a %.3f mA\n", f);
+      if (!equipos_.empty()) {
+        equipos_[0]->dev.forced_ma = f;
+        con.printf("[sim] salida del equipo 1 forzada a %.3f mA ('sim pv 1 <valor>' la libera)\n", f);
+      } else {
+        e_.tx_ma = f;
+        con.printf("[sim] transmisor a %.3f mA\n", f);
+      }
+      return;
+    }
+    if (app::str_eq(c, "pv") && argc >= 4) {
+      EquipoBus* q = equipo_(argv[2]);
+      if (q && app::parse_float(argv[3], f)) {
+        q->fijar_pv(f);
+        con.printf("[sim] equipo %s: PV=%.3f -> salida %.3f mA\n", argv[2], f, q->dev.actual_ma());
+      }
+      return;
+    }
+    if (app::str_eq(c, "hart")) { sim_hart_(argc, argv); return; }
+    if (app::str_eq(c, "dcs")) {
+      if (!dcs_) { con.write("[sim] este escenario no tiene maestro primario (DCS)\n"); return; }
+      if (argc >= 3 && on_off(argv[2], b)) dcs_->activo = b;
+      con.printf("[sim] DCS (maestro primario, cada %u ms, cmd %u): %s; transacciones %u, OK %u, fallas %u, "
+                 "reintentos %u\n",
+                 dcs_->periodo_ms, dcs_->cmd, dcs_->activo ? "activo" : "detenido", dcs_->transacciones, dcs_->ok,
+                 dcs_->fallas, dcs_->reintentos);
+      return;
+    }
+    if (app::str_eq(c, "bus")) {
+      if (argc >= 3 && app::str_eq(argv[2], "reset")) bus_->reiniciar_estadisticas();
+      con.printf("[sim] lazo HART: %u tramas, %u choques\n", bus_->tramas, bus_->colisiones);
+      return;
+    }
+    if (app::str_eq(c, "espera")) {
+      uint32_t max = 3600000;
+      if (argc >= 3 && app::parse_float(argv[2], f) && f > 0) max = (uint32_t)f;
+      uint32_t t = 0;
+      while (fw_->svc.busy() && t < max) { avanzar(1); t++; }
+      con.printf("[sim] espera: %u ms%s\n", t, fw_->svc.busy() ? " (la operacion sigue en curso)" : "");
       return;
     }
     if (app::str_eq(c, "tiempo") && argc >= 3) {
@@ -225,7 +404,7 @@ private:
         return;
       }
     }
-    if (app::str_eq(c, "pv") || app::str_eq(c, "ruido")) { con.write("[sim] disponible a partir de S2 (canal HART)\n"); return; }
+    if (app::str_eq(c, "ruido")) { con.write("[sim] disponible con el modo analogico (S2b)\n"); return; }
     con.write("comando de simulacion no reconocido (escribe 'sim help')\n");
   }
 
@@ -235,7 +414,11 @@ private:
   AdsVirtual ads_;
   PlacaIO io_;
   KvArchivo kv_;
-  std::unique_ptr<app::App> app_;
+  std::unique_ptr<BusHart> bus_{new BusHart()};
+  std::unique_ptr<PhyBytes> phy_{new PhyBytes(*bus_)};
+  std::vector<std::unique_ptr<EquipoBus>> equipos_;
+  std::unique_ptr<MaestroDcs> dcs_;
+  std::unique_ptr<Firmware> fw_;
   std::string pendiente_escenario_, escenario_;
   bool pendiente_reinicio_ = false;
   double factor_ = 1.0;

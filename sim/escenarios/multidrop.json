@@ -1,0 +1,16 @@
+{
+  "nombre": "multidrop",
+  "descripcion": "banco en ALIMENTAR con 3 transmisores HART 7 en multidrop (direcciones 1, 2 y 3; cada uno fijo en 4 mA)",
+  "carga": "tx2",
+  "tx_vmin": 10.5,
+  "jp1": true, "jp2": false,
+  "dip_armar": true, "dip_escritura": false,
+  "equipos": [
+    { "tag": "PT-301", "descriptor": "PRESION TANQUE 1", "poll": 1, "hart": 7, "fabricante": 38, "tipo": 6, "id": 3145729,
+      "pv": 120.0, "unidades": 12, "lrv": 0.0, "urv": 400.0, "corriente_lazo": false, "dac_a": 1.0, "dac_b": 0.004 },
+    { "tag": "TT-302", "descriptor": "TEMP TANQUE 1", "poll": 2, "hart": 7, "fabricante": 38, "tipo": 6, "id": 3145730,
+      "pv": 64.5, "unidades": 32, "lrv": 0.0, "urv": 150.0, "corriente_lazo": false, "dac_a": 1.0, "dac_b": -0.003 },
+    { "tag": "LT-303", "descriptor": "NIVEL TANQUE 1", "poll": 3, "hart": 7, "fabricante": 38, "tipo": 6, "id": 3145731,
+      "pv": 72.0, "unidades": 57, "lrv": 0.0, "urv": 100.0, "corriente_lazo": false, "dac_a": 1.0, "dac_b": 0.002 }
+  ]
+}
