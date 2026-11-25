@@ -1,0 +1,9 @@
+{
+  "nombre": "banco_hart7",
+  "descripcion": "banco en ALIMENTAR con power bank: transmisor de presion HART 7 de 2 hilos (12 mA, arranque 10.5 V)",
+  "carga": "tx2",
+  "tx_ma": 12.0,
+  "tx_vmin": 10.5,
+  "jp1": true, "jp2": false,
+  "dip_armar": true, "dip_escritura": false
+}

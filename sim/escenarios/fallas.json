@@ -1,0 +1,9 @@
+{
+  "nombre": "fallas",
+  "descripcion": "banco con transmisor de 2 hilos a 12 mA para inyectar fallas: sim falla corto|abierto|externo <V>|ads|alreves",
+  "carga": "tx2",
+  "tx_ma": 12.0,
+  "tx_vmin": 10.5,
+  "jp1": true, "jp2": false,
+  "dip_armar": true, "dip_escritura": false
+}

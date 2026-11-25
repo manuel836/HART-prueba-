@@ -1,0 +1,300 @@
+# S1 — Medición, relevador K1 e interruptores (gemelo en simulación de H3).
+# Criterios de aceptación de docs/PLAN.md (S1), uno por sección.
+# Formato: '> comando'  '? regex'  '! regex'  '?num regex min max'  (ver sim/LEEME.md)
+
+== sin_nada: bornes al aire, K1 en reposo al arrancar
+> sim escenario sin_nada
+? modo LAZO \(K1 abierto\)
+> sim estado
+? K1=abierto
+? LED1=apagado
+> meas
+?num I=([-0-9.]+) mA -0.02 0.02
+?num V=([-0-9.]+) V -0.1 0.1
+? modo=LAZO
+
+== sin_nada: power on -> "no circula corriente", 22-23 V en bornes
+> power on
+? GPIO19 en alto
+> sim tiempo paso 500
+? \[lazo\] aviso: no circula corriente
+> meas
+?num V=([-0-9.]+) V 22.0 23.0
+?num I=([-0-9.]+) mA -0.05 0.05
+? modo=ALIMENTAR
+> sim estado
+? K1=cerrado
+? LED1=encendido
+> power off
+? \[lazo\] alimentacion del lazo apagada
+> sim estado
+? K1=abierto
+
+== banco_hart7: 4 / 12 / 20 mA -> 21.3 / 18.6 / 15.9 V +- 0.3 V (sin calibrar)
+> sim escenario banco_hart7
+> cal borrar
+? calibracion de fabrica
+> power on
+> sim tiempo paso 500
+? \[lazo\] lazo alimentado por la placa
+> sim tx 4
+> sim tiempo paso 300
+> meas
+?num V=([-0-9.]+) V 21.0 21.6
+> sim tx 12
+> sim tiempo paso 300
+> meas
+?num V=([-0-9.]+) V 18.3 18.9
+> sim tx 20
+> sim tiempo paso 300
+> meas
+?num V=([-0-9.]+) V 15.6 16.2
+# sin calibrar, el shunt de 10.06 ohm y el ADS1115 dan ~0.9 % de error en mA
+?num I=([-0-9.]+) mA 20.05 20.40
+
+== banco_hart7: cal ma de 2 puntos (4 y 20 mA del patron)
+> sim tx 4
+> sim tiempo paso 300
+> sim medir
+?num patron: I=([-0-9.]+) mA 3.9995 4.0005
+> cal ma 4.000 20.000
+? midiendo el punto 1
+> sim tiempo paso 500
+? \[cal\] punto 1: la placa mide .* Lleva el lazo a 20.000 mA
+> sim tx 20
+> sim tiempo paso 300
+> cal sig
+? midiendo el punto 2
+> sim tiempo paso 500
+? \[cal\] calibracion de mA guardada
+! cancelada
+
+== banco_hart7: despues de cal ma, mA +- 0.01 mA
+> sim tx 4
+> sim tiempo paso 300
+> meas
+?num I=([-0-9.]+) mA 3.99 4.01
+> sim tx 12
+> sim tiempo paso 300
+> meas
+?num I=([-0-9.]+) mA 11.99 12.01
+> sim tx 20
+> sim tiempo paso 300
+> meas
+?num I=([-0-9.]+) mA 19.99 20.01
+
+== banco_hart7: cal v de 2 puntos (voltimetro en bornes a 4 y 20 mA)
+> sim tx 4
+> sim tiempo paso 300
+> sim medir
+?num V=([-0-9.]+) V \(en bornes\) 21.305 21.315
+> cal v 21.31 15.92
+> sim tiempo paso 500
+? \[cal\] punto 1
+> sim tx 20
+> sim tiempo paso 300
+> sim medir
+?num V=([-0-9.]+) V \(en bornes\) 15.915 15.925
+> cal sig
+> sim tiempo paso 500
+? \[cal\] calibracion de V guardada
+> sim tx 12
+> sim tiempo paso 300
+> meas
+?num V=([-0-9.]+) V 18.56 18.60
+
+== la calibracion se guarda y sobrevive a un reinicio
+> sim reiniciar
+? Calibracion de mA/V: guardada
+> cal
+! ganancia 1\.00000  offset \+0\.0000 mA
+> power on
+> sim tiempo paso 500
+> meas
+?num I=([-0-9.]+) mA 11.99 12.01
+
+== errores de calibracion con mensaje claro
+> cal sig
+? no hay calibracion en curso
+> cal ma 4 5
+? separados al menos 4 mA
+> power off
+> sim tiempo paso 300
+> cal ma 4 20
+> sim tiempo paso 500
+? no circula corriente por el shunt
+! calibracion de mA guardada
+
+== lazo_vivo: power on se niega ("hay voltaje en bornes") y K1 no cierra
+> sim escenario lazo_vivo
+> meas
+?num V=([-0-9.]+) V 20.7 21.3
+?num I=([-0-9.]+) mA -0.05 0.05
+> power on
+? \[lazo\] hay voltaje en bornes: es un lazo energizado
+> sim tiempo paso 1000
+! \[lazo\] lazo alimentado
+> sim estado
+? K1=abierto
+? GPIO19=0
+> meas
+? modo=LAZO
+
+== cuatro_hilos a 4 mA: meas muestra la corriente y power on se niega ("ya circula corriente")
+> sim escenario cuatro_hilos
+> meas
+?num I=([-0-9.]+) mA 3.99 4.01
+?num V=([-0-9.]+) V 0.9 1.1
+> power on
+? \[lazo\] ya circula corriente con el rele abierto
+> sim tiempo paso 1000
+> sim estado
+? K1=abierto
+
+== cuatro_hilos a 12 mA: tambien se niega y K1 no cierra
+# OJO: con 12 mA hay 3 V en bornes (12 mA x 250 ohm) y hart::LoopPower revisa primero el
+# voltaje, asi que el mensaje es el de lazo vivo. Es seguro (no alimenta), pero el texto
+# confunde: se corrige en un PR aparte (revisar primero la corriente), con su prueba.
+> sim tx 12
+> sim tiempo paso 300
+> meas
+?num I=([-0-9.]+) mA 11.99 12.01
+> power on
+? \[lazo\] hay voltaje en bornes
+> sim tiempo paso 1000
+> sim estado
+? K1=abierto
+
+== fallas: corto en bornes con el lazo alimentado -> sobrecorriente y K1 abierto en < 1 s
+> sim escenario fallas
+> power on
+> sim tiempo paso 500
+? \[lazo\] lazo alimentado por la placa
+> sim falla corto
+> sim tiempo paso 900
+? \[lazo\] sobrecorriente o corto en bornes: se apago la alimentacion
+> sim estado
+? K1=abierto
+? LED1=apagado
+
+== fallas: transmisor al reves (conduce su diodo de proteccion) -> sobrecorriente
+> sim falla alreves
+> power on
+> sim tiempo paso 1500
+? \[lazo\] sobrecorriente
+> sim estado
+? K1=abierto
+
+== fallas: ADS1115 caido -> no alimenta
+> sim falla ninguna
+> sim tiempo paso 500
+> sim falla ads
+> sim tiempo paso 500
+> meas
+? sin medicion: el ADS1115 no responde
+> power on
+? \[lazo\] sin medicion de voltaje/corriente \(ADS1115\): por seguridad no se alimenta
+> sim estado
+? K1=abierto
+
+== fallas: el ADS1115 se cae con el lazo alimentado -> K1 se abre
+> sim falla ninguna
+> sim tiempo paso 500
+> power on
+> sim tiempo paso 500
+? \[lazo\] lazo alimentado
+> sim falla ads
+> sim tiempo paso 500
+? \[lazo\] sin medicion de voltaje/corriente
+> sim estado
+? K1=abierto
+
+== fallas: se abre el circuito con el lazo alimentado -> aviso
+> sim falla ninguna
+> sim tiempo paso 500
+> power on
+> sim tiempo paso 500
+> sim falla abierto
+> sim tiempo paso 300
+? \[lazo\] aviso: no circula corriente
+> power off
+
+== fallas: 24 V externos en bornes -> power on se niega y K1 no cierra
+> sim falla externo 24
+> sim tiempo paso 300
+> meas
+?num V=([-0-9.]+) V 23.5 24.5
+> power on
+? \[lazo\] hay voltaje en bornes
+> sim tiempo paso 1000
+> sim estado
+? K1=abierto
+> sim falla ninguna
+
+== DIP ARMAR 24V en OFF: power on -> "no aparecio voltaje" y K1 abierto
+> sim escenario banco_hart7
+> sim dip armar off
+> power on
+> sim tiempo paso 500
+? \[lazo\] no aparecio voltaje: interruptor ARMAR 24V apagado
+> sim estado
+? K1=abierto
+? GPIO19=0
+
+== JP1 quitado sin fuente: "no aparecio voltaje"; con FUENTE EXT de 24 V si alimenta
+> sim dip armar on
+> sim jp1 off
+> power on
+> sim tiempo paso 500
+? \[lazo\] no aparecio voltaje
+> sim fuente 24
+> power on
+> sim tiempo paso 500
+? \[lazo\] lazo alimentado por la placa
+> sim tiempo paso 300
+> meas
+# 23.3 V de VSUP (24 V - D8) en lugar de 23.7: unos 0.4 V menos en bornes
+?num V=([-0-9.]+) V 17.9 18.5
+> power off
+
+== DIP ESCRITURA con antirrebote (GPIO18, activo en bajo)
+> meas
+? ESCRITURA=OFF
+> sim dip escritura on
+> sim tiempo paso 20
+! interruptor ESCRITURA en ON
+> sim dip escritura off
+> sim tiempo paso 200
+! interruptor ESCRITURA en ON
+> sim dip escritura on
+> sim tiempo paso 100
+? \[placa\] interruptor ESCRITURA en ON
+> meas
+? ESCRITURA=ON
+> sim dip escritura off
+> sim tiempo paso 100
+? \[placa\] interruptor ESCRITURA en OFF
+
+== apagado automatico del modo ALIMENTAR tras LOOP_AUTO_OFF_MIN (30 min) sin uso
+> power on
+> sim tiempo paso 500
+? \[lazo\] lazo alimentado
+> sim tiempo paso 1790000
+! apagado automatico
+> sim estado
+? K1=cerrado
+> sim tiempo paso 20000
+? \[lazo\] apagado automatico: 30 min sin uso
+? \[lazo\] alimentacion del lazo apagada
+> sim estado
+? K1=abierto
+
+== el uso reinicia la cuenta del apagado automatico
+> power on
+> sim tiempo paso 1000000
+> meas
+> sim tiempo paso 1000000
+! apagado automatico
+> sim estado
+? K1=cerrado
+> power off

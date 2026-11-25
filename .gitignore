@@ -6,3 +6,6 @@ __pycache__/
 captures/*.png
 build/
 tests/sketch_check
+tests/app_tests
+sim/placa_virtual
+sim/*.exe

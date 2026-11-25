@@ -1,0 +1,10 @@
+{
+  "nombre": "lazo_vivo",
+  "descripcion": "modo LAZO en paralelo con un lazo del DCS (24 V + 250 ohm, transmisor a 12 mA). ARMAR 24V en ON a proposito: el enclavamiento por software debe negarse solo",
+  "carga": "lazo_vivo",
+  "tx_ma": 12.0,
+  "dcs_v": 24.0,
+  "dcs_ohm": 250.0,
+  "jp1": true, "jp2": false,
+  "dip_armar": true, "dip_escritura": false
+}
