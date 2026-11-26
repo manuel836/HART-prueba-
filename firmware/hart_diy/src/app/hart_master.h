@@ -56,6 +56,11 @@ public:
   // Empieza una transacción de LECTURA. false si hay una en curso, en modo escucha, o si el
   // comando no es una lectura conocida. El bit de maestro de la dirección lo pone el maestro.
   bool request(const hart::Address& addr, uint8_t cmd, const uint8_t* data = nullptr, uint8_t n = 0);
+  // Autoprueba (selftest): manda UNA trama de difusión con el cmd 11 y un TAG que ningún
+  // equipo tiene, y verifica que el propio receptor la decodifique igual (eco). Respeta el
+  // turno y el modo escucha. Resultado: OK = eco correcto; BAD_FRAME = eco con errores;
+  // NO_RESPONSE = no hubo eco.
+  bool echo_test();
   void tick(uint32_t now);
   void cancel();                               // corta lo que esté en curso (y la TX)
 
@@ -101,6 +106,7 @@ private:
   // Petición en curso
   hart::Address addr_;
   uint8_t cmd_ = 0, data_[32] = {}, n_ = 0, attempt_ = 0;
+  bool echo_only_ = false, bad_echo_ = false;
   uint8_t sent_[64] = {};
   size_t sent_len_ = 0;
   hart::Frame resp_;

@@ -25,6 +25,7 @@ void BusHart::transmitir(int quien, const uint8_t* b, size_t n) {
   if (choco) colisiones++;
   tramas++;
   tx_.push_back(t);
+  if (al_transmitir) al_transmitir(quien, b, n);
 }
 
 bool BusHart::transmitiendo(int quien) const {
@@ -39,6 +40,7 @@ void BusHart::cortar(int quien) {
       t.t_fin = ahora_;
     }
   }
+  if (al_cortar) al_cortar(quien);
 }
 
 bool BusHart::portadora() const {

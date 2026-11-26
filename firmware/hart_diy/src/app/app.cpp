@@ -43,6 +43,7 @@ void App::begin() {
     cli_.add("cal", "cal | cal borrar", "muestra la calibracion | vuelve a la de fabrica", nullptr, nullptr);
   }
   if (hart_svc_ && !hart_cmds_) { hart_svc_->register_commands(cli_); hart_cmds_ = true; }
+  if (modem_ && !modem_cmds_) { modem_->register_commands(cli_); modem_cmds_ = true; }
   con_.printf("[placa] modo LAZO (K1 abierto). Calibracion de mA/V: %s. Escribe 'help'.\n",
               saved ? "guardada" : "de fabrica");
 }
@@ -53,6 +54,13 @@ void App::attach_hart(HartMaster& master, HartService& service) {
   service.set_loop_context(&meas_, &loop_);
   service.set_activity_callback(on_hart_activity_, this);
   if (begun_ && !hart_cmds_) { service.register_commands(cli_); hart_cmds_ = true; }
+}
+
+void App::attach_modem(ModemTools& tools) {
+  modem_ = &tools;
+  tools.set_loop_context(&meas_, &loop_);
+  tools.set_activity_callback(on_hart_activity_, this);
+  if (begun_ && !modem_cmds_) { tools.register_commands(cli_); modem_cmds_ = true; }
 }
 
 void App::report_(hart::LoopEvent ev) {
@@ -74,6 +82,7 @@ void App::tick() {
   if (hart_master_) {
     hart_master_->tick(now);
     hart_svc_->tick(now);
+    if (modem_) modem_->tick(now);
     board_.set_led(hart_master_->carrier());   // LED azul = portadora en el lazo
   }
 

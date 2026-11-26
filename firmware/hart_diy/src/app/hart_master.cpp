@@ -43,10 +43,22 @@ bool HartMaster::request(const hart::Address& a, uint8_t cmd, const uint8_t* dat
   n_ = n;
   if (n) memcpy(data_, data, n);
   attempt_ = 0;
+  echo_only_ = false;
   result_ = Result::NONE;
   resp_ = hart::Frame();
   st_ = St::WAIT_BUS;
   stats_.requests++;
+  return true;
+}
+
+bool HartMaster::echo_test() {
+  // Difusión (dirección larga 0) + cmd 11 "leer identificación por TAG" con un TAG que no
+  // existe: ningún equipo responde, y solo nos queda nuestro propio eco.
+  uint8_t tag[6];
+  hart::pack_ascii("#SELFTST", tag, sizeof tag);
+  if (!request(hart::Address::broadcast(cfg_.primary), 11, tag, sizeof tag)) return false;
+  echo_only_ = true;
+  bad_echo_ = false;
   return true;
 }
 
@@ -122,6 +134,11 @@ void HartMaster::on_frame_(const hart::Frame& f, uint32_t now) {
   }
 
   if (listener_) listener_(listener_ctx_, f, echo, now);
+  if (echo_only_ && (st_ == St::SENDING || st_ == St::WAIT_RESP)) {
+    if (echo) { finish_(Result::OK); return; }
+    if (!f.ok()) bad_echo_ = true;                 // nuestra trama llegó dañada
+    return;
+  }
   if (st_ != St::WAIT_RESP || echo || f.type() != hart::FrameType::ACK) return;
 
   if (!f.ok()) {                           // respuesta dañada con nuestro bit: reintento
@@ -177,6 +194,9 @@ void HartMaster::tick(uint32_t now) {
   if (!started_) { started_ = true; t_quiet_ = now; }
   uint8_t b = 0, fl = 0;
   while (phy_.read_byte(b, fl)) {
+    // Autoprueba: bytes con error de paridad/marco mientras sale nuestra trama = eco dañado
+    // (el analizador los descarta, así que no llegaría a formarse una trama "con errores")
+    if (fl && echo_only_ && (st_ == St::SENDING || st_ == St::WAIT_RESP)) bad_echo_ = true;
     if (parser_.push(b, fl, rx_)) on_frame_(rx_, now);
   }
   bool c = phy_.carrier();
@@ -202,9 +222,13 @@ void HartMaster::tick(uint32_t now) {
       st_ = St::WAIT_RESP;
       return;
     case St::WAIT_RESP: {
+      uint32_t dt = (uint32_t)(now - t_tx_end_);
+      if (echo_only_) {                             // el eco llega con el fin de la trama
+        if (dt >= 50u && !carrier_) finish_(bad_echo_ ? Result::BAD_FRAME : Result::NO_RESPONSE);
+        return;
+      }
       // El timeout cuenta hasta que EMPIEZA la respuesta (STO): con portadora se espera a
       // que termine la trama (una respuesta larga dura más de 400 ms).
-      uint32_t dt = (uint32_t)(now - t_tx_end_);
       if (dt >= cfg_.timeout_ms && (!carrier_ || dt >= cfg_.timeout_ms + 3000u))
         attempt_failed_(Result::NO_RESPONSE, now);
       return;

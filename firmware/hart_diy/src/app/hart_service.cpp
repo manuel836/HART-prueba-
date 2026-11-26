@@ -54,6 +54,7 @@ void HartService::register_commands(Cli& cli) {
 bool HartService::can_start_() {
   if (op_ != Op::NONE) { con_.write("[hart] hay una operacion en curso (stop para cancelarla)\n"); return false; }
   if (m_.listen_only()) { con_.write("[hart] modo escucha activo: la placa no transmite (sniff off para salir)\n"); return false; }
+  if (m_.busy()) { con_.write("[hart] el maestro esta ocupado con una prueba del modem (selftest)\n"); return false; }
   return true;
 }
 
