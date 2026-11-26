@@ -1,6 +1,6 @@
 # CI: en cada push a main y en cada pull request
 #  1) pruebas del núcleo HART y de la aplicación en PC + el sketch compilado contra las
-#     macros de Arduino + guiones de la placa virtual (sim/)
+#     macros de Arduino + guiones de la placa virtual (sim/) + la API web por HTTP (S3)
 #  2) compilación real del sketch para ESP32 con arduino-cli
 name: CI
 
@@ -19,10 +19,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Núcleo HART + aplicación + sketch_check
+      - name: La página web (web/index.html) corresponde a ui_page.h y pesa < 80 KB
+        run: python3 tools/gen_ui_page.py --check
+      - name: Núcleo HART + aplicación + API web + sketch_check
         run: make -C tests test
       - name: Placa virtual (guiones de escenario y capturas con tools/hart_decode)
         run: make -C sim test
+      - name: API web por HTTP contra placa_virtual --web (tiempo real)
+        run: make -C sim web-test
       - name: Capturas con tools/analyze_capture.py
         run: |
           python3 -m pip install --quiet -r tools/requirements.txt
