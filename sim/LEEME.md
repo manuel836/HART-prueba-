@@ -67,7 +67,7 @@ ganancia sale fuera de 0.5–1.5, no se guarda y se explica por qué.
 ## Comandos HART de la placa (S2)
 
 Todos son de **lectura**: el maestro solo manda comandos de lectura conocidos
-(`is_known_read_command()`); las escrituras llegan en S5, con sus candados. Las
+(`hart::is_read_command()`); las escrituras llegan en S5, con sus candados. Las
 operaciones no bloquean: el resultado sale cuando termina (en un guion, usa `sim espera`).
 
 | Comando | Qué hace |

@@ -80,6 +80,11 @@ de lazo fija, 0x04 corriente saturada, 0x02 variable no primaria fuera de límit
 | 20 | TAG largo (H6+) | 0-31: ISO Latin-1 |
 | 48 | Estado adicional | bytes específicos del equipo (mostrar en hex) |
 
+**Lista blanca de lecturas** (`hart::is_read_command()`): 0–3, 7–9, 11–16, 20, 21, 33, 48,
+50, 54, 57, 60, 62, 63, 70, 74, 76, 80, 81, 84, 86, 94, 95, 105 y 115. Es lo único que el
+maestro manda sin candados (incluido `raw`). **Todo lo demás es escritura**
+(`is_write_command()` = no está en la lista) y pasa por los candados de la sección 4b.
+
 **Flotantes**: IEEE-754 de 32 bits, byte más significativo primero.
 `7F A0 00 00` (NaN) = "valor no disponible".
 
@@ -114,6 +119,7 @@ reinicia el equipo.
 | 49 | Escribir n.º de serie del sensor | 0-2 entero de 24 bits | I | |
 | 59 | Escribir preámbulos de respuesta | 0 número (5–20) | I | |
 | 128–253 | Específicos del fabricante | según el manual | S, experto | se tratan como escritura aunque lean |
+| cualquier otro | No es lectura conocida (p. ej. 31 extendido, 39 grabar EEPROM, 71 bloquear, 109 burst, 254/255) | — | S, experto | `is_write_command()` = no está en la lista blanca `is_read_command()` |
 
 **Ajuste 4-20 mA (HCF_SPEC-151, "Loop Current Trim")**: cmd 40 a 4 mA → medir con un
 patrón → cmd 45 con lo medido → cmd 40 a 20 mA → medir → cmd 46 → verificar 4 mA →

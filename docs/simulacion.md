@@ -153,7 +153,7 @@ GitHub Actions publica la demo en GitHub Pages: cualquiera la abre desde el tel�
 
 ## 4. Pruebas
 
-- **Unitarias** (`tests/`, ya hay 138 del núcleo y las de `app_tests`): se agregan para `HartMaster`, `Cli`, `Api`,
+- **Unitarias** (`tests/`, ya hay 150 del núcleo y las de `app_tests`): se agregan para `HartMaster`, `Cli`, `Api`,
   `Settings` y las partes portables de los drivers.
 - **Guiones de escenario** (`sim/pruebas/*.txt`): comandos y la salida esperada
   (expresiones regulares), en tiempo acelerado. Cada prueba de aceptación de hardware de
