@@ -142,7 +142,21 @@ los guiones: [`sim/LEEME.md`](../sim/LEEME.md).
 
 `placa_virtual --web 8080` sirve la misma página y la misma API que el ESP32 (con
 `cpp-httplib`, una sola cabecera, licencia MIT). Desde la PC: `http://localhost:8080`;
-desde el teléfono en la misma red WiFi: `http://<IP-de-la-PC>:8080`.
+desde el teléfono en la misma red WiFi: `http://<IP-de-la-PC>:8080` (la placa virtual
+imprime sus direcciones al arrancar; en Windows hay que permitirla en el Firewall).
+
+Hecho en S3 (detalle en `sim/LEEME.md`):
+
+- `app::Api` arma cada respuesta en un búfer fijo de 24 KB (el mismo que tendrá el
+  ESP32) con `JsonOut`, sin memoria dinámica. Las peticiones web y el reloj virtual nunca
+  corren a la vez (un candado en la placa virtual).
+- `LogConsole` copia a una bitácora todo lo que la App escribe en la consola. Así la
+  página muestra los mismos mensajes que la CLI (`/api/log`), tal cual.
+- Lectura en vivo (`HartService::start_live`): sobre todo cmd 1, con el cmd 3 cada 4 s y
+  el cmd 2 cada 8 s. La PV se refresca ~2.1 veces/s. Se detiene sola 3 s después de la
+  última petición y cede el paso a cualquier otra operación sin cortar la trama en el aire.
+- `sim api` y `sim navegador` prueban la API en tiempo virtual (`pruebas/s3_api.txt`);
+  `prueba_web.py` la prueba por HTTP en tiempo real (`make -C sim web-test`).
 
 ### 3.7 Demo en el navegador (WebAssembly + GitHub Pages)
 
@@ -153,14 +167,17 @@ GitHub Actions publica la demo en GitHub Pages: cualquiera la abre desde el tel�
 
 ## 4. Pruebas
 
-- **Unitarias** (`tests/`, ya hay 150 del núcleo y las de `app_tests`): se agregan para `HartMaster`, `Cli`, `Api`,
-  `Settings` y las partes portables de los drivers.
+- **Unitarias** (`tests/`): 150 del núcleo, `app_tests`, `master_tests` (`HartMaster`,
+  `HartService`, pruebas del módem) y `api_tests` (`Api`, `JsonOut`, bitácoras). Se agregan
+  para `Settings` y las partes portables de los drivers.
 - **Guiones de escenario** (`sim/pruebas/*.txt`): comandos y la salida esperada
   (expresiones regulares), en tiempo acelerado. Cada prueba de aceptación de hardware de
   `docs/PLAN.md` tiene su gemela en simulación, así en la Ruta B solo queda verificar lo
   eléctrico y lo analógico.
-- **API**: peticiones HTTP contra `placa_virtual --web` en el CI.
-- **UI** (opcional): Chromium sin pantalla toma capturas de la página para revisar los PR.
+- **API**: `sim/pruebas/s3_api.txt` (tiempo virtual) y peticiones HTTP contra
+  `placa_virtual --web` en el CI (`make -C sim web-test`).
+- **UI**: `tools/capturas_web.js` toma capturas de la página con Chromium sin pantalla, en
+  tamaño de teléfono, para revisar los PR (`docs/img/s3_*.png`).
 - **CI**: `make -C tests test`, `make -C sim test`, compilación para ESP32 y, si existe,
   la demo WebAssembly.
 
