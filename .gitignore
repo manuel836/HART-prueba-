@@ -11,3 +11,5 @@ sim/placa_virtual
 sim/*.exe
 tests/master_tests
 sim/capturas/
+tests/api_tests
+sim/*.o
