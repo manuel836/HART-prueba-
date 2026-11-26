@@ -1,0 +1,770 @@
+// api.cpp — ver api.h
+#include "api.h"
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include "ui_page.h"
+
+namespace app {
+
+const char* Api::page() { return UI_PAGE_HTML; }
+size_t Api::page_len() { return sizeof(UI_PAGE_HTML) - 1; }
+
+// ------------------------------------------------------------------- textos
+const char* loop_event_code(hart::LoopEvent e) {
+  switch (e) {
+    case hart::LoopEvent::NONE: return "NONE";
+    case hart::LoopEvent::POWER_ON: return "POWER_ON";
+    case hart::LoopEvent::POWER_OFF: return "POWER_OFF";
+    case hart::LoopEvent::LIVE_LOOP_DETECTED: return "LIVE_LOOP_DETECTED";
+    case hart::LoopEvent::NO_SUPPLY_OR_NOT_ARMED: return "NO_SUPPLY_OR_NOT_ARMED";
+    case hart::LoopEvent::OVERCURRENT: return "OVERCURRENT";
+    case hart::LoopEvent::LOW_TERMINAL_VOLTAGE: return "LOW_TERMINAL_VOLTAGE";
+    case hart::LoopEvent::OPEN_CIRCUIT: return "OPEN_CIRCUIT";
+    case hart::LoopEvent::MEAS_FAIL: return "MEAS_FAIL";
+    case hart::LoopEvent::ACTIVE_SOURCE_DETECTED: return "ACTIVE_SOURCE_DETECTED";
+  }
+  return "?";
+}
+
+const char* loop_event_level(hart::LoopEvent e) {
+  switch (e) {
+    case hart::LoopEvent::NONE:
+    case hart::LoopEvent::POWER_OFF: return "info";
+    case hart::LoopEvent::POWER_ON: return "ok";
+    case hart::LoopEvent::LOW_TERMINAL_VOLTAGE:
+    case hart::LoopEvent::OPEN_CIRCUIT: return "aviso";
+    default: return "error";
+  }
+}
+
+static const char* text_or(const char* t, const char* def) { return t ? t : def; }
+
+static void type_text(char* out, size_t n, const hart::Cmd0& c) {
+  if (c.hart_revision >= 7) snprintf(out, n, "0x%04X", c.expanded_device_type);
+  else snprintf(out, n, "0x%02X", c.device_type());
+}
+
+static void id_text(char* out, size_t n, uint32_t id) { snprintf(out, n, "0x%06lX", (unsigned long)(id & 0xFFFFFFu)); }
+
+static bool get_or_head(const char* m) { return strcmp(m, "GET") == 0 || strcmp(m, "HEAD") == 0; }
+
+// --------------------------------------------------------------- despacho
+void Api::handle(const HttpRequest& q, HttpResponse& r) {
+  r = HttpResponse();
+  const char* m = q.method ? q.method : "GET";
+  const char* p = q.path ? q.path : "/";
+  bool get = get_or_head(m), post = strcmp(m, "POST") == 0;
+  auto only = [&](bool ok, const char* allow) {
+    if (ok) return true;
+    error_(r, 405, "metodo %s no permitido en %s (usa %s)", m, p, allow);
+    r.allow = allow;
+    return false;
+  };
+
+  if (strcmp(p, "/") == 0 || strcmp(p, "/index.html") == 0) {
+    if (!only(get, "GET")) return;
+    r.content_type = "text/html; charset=utf-8";
+    r.data = page();
+    r.len = page_len();
+    return;
+  }
+  if (strncmp(p, "/api/", 5) != 0) { error_(r, 404, "no existe: %s", p); return; }
+  const char* a = p + 5;
+  JsonOut j(buf_, cap_);
+  if (strcmp(a, "state") == 0) {
+    if (!only(get, "GET")) return;
+    state_(j);
+    finish_json_(j, r);
+  } else if (strcmp(a, "meas") == 0) {
+    if (!only(get, "GET")) return;
+    j.begin_obj().key("t").integer((long)app_.now_ms());
+    meas_(j);
+    loop_obj_(j);
+    j.end_obj();
+    finish_json_(j, r);
+  } else if (strcmp(a, "power") == 0) {
+    if (only(post, "POST")) power_(q, r);
+  } else if (strcmp(a, "scan") == 0) {
+    if (post) { scan_post_(q, r); return; }
+    if (!only(get, "GET, POST")) return;
+    j.begin_obj();
+    hart_obj_(j);
+    j.end_obj();
+    finish_json_(j, r);
+  } else if (strcmp(a, "device") == 0) {
+    if (only(get, "GET")) device_(q, r);
+  } else if (strcmp(a, "pv") == 0) {
+    if (only(get, "GET")) pv_(q, r);
+  } else if (strcmp(a, "sniff") == 0) {
+    if (post) { sniff_post_(q, r); return; }
+    if (only(get, "GET, POST")) log_get_(q, r, frames_, "tramas");
+  } else if (strcmp(a, "log") == 0) {
+    if (only(get, "GET")) log_get_(q, r, messages_, "lineas");
+  } else if (strcmp(a, "stats") == 0) {
+    if (only(get, "GET")) stats_(r);
+  } else if (strcmp(a, "stop") == 0) {
+    if (only(post, "POST")) stop_(r);
+  } else if (strcmp(a, "export") == 0) {
+    if (only(get, "GET")) export_(q, r);
+  } else {
+    error_(r, 404, "no existe: %s", p);
+  }
+}
+
+void Api::finish_json_(JsonOut& j, HttpResponse& r, int status) {
+  if (!j.ok()) {
+    error_(r, 500, "la respuesta no cabe en el bufer de la API (%u bytes)", (unsigned)cap_);
+    return;
+  }
+  r.status = status;
+  r.content_type = "application/json; charset=utf-8";
+  r.data = buf_;
+  r.len = j.len();
+}
+
+void Api::error_(HttpResponse& r, int status, const char* fmt, ...) {
+  char t[240];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(t, sizeof t, fmt, ap);
+  va_end(ap);
+  JsonOut j(buf_, cap_);
+  j.begin_obj().key("error").str(t).end_obj();
+  r.status = status;
+  r.content_type = "application/json; charset=utf-8";
+  r.filename = nullptr;
+  r.data = buf_;
+  r.len = j.len();
+}
+
+// ------------------------------------------------------------ estado general
+void Api::meas_(JsonOut& j) {
+  hart::LoopMeasurement m;
+  bool ok = app_.meas().get(m);
+  j.key("meas").begin_obj().key("ok").boolean(ok);
+  if (ok) j.key("ma").num(m.loop_ma, 3).key("v").num(m.terminal_v, 2);
+  else j.key("ma").null().key("v").null();
+  j.end_obj();
+}
+
+void Api::loop_obj_(JsonOut& j) {
+  const hart::LoopPower& lp = app_.loop();
+  const App::LoopEventRecord& e = app_.last_loop_event();
+  j.key("lazo").begin_obj()
+      .key("modo").str(lp.powered() ? "ALIMENTAR" : "LAZO")
+      .key("k1").boolean(app_.relay_commanded())
+      .key("verificando").boolean(lp.settling())
+      .key("apagado_auto_s").integer((long)(app_.auto_off_remaining_ms() / 1000u));
+  j.key("evento");
+  if (e.seq == 0) {
+    j.null();
+  } else {
+    j.begin_obj()
+        .key("seq").integer((long)e.seq)
+        .key("t").integer((long)e.t)
+        .key("codigo").str(loop_event_code(e.ev))
+        .key("nivel").str(loop_event_level(e.ev))
+        .key("texto").str(hart::loop_event_text(e.ev))
+        .end_obj();
+  }
+  j.end_obj();
+}
+
+void Api::devices_arr_(JsonOut& j) {
+  j.key("equipos").begin_arr();
+  HartService* s = app_.hart();
+  if (s) {
+    const DeviceCache& c = s->cache();
+    char id[16], ty[12];
+    for (int poll = 0; poll < 64; poll++) {
+      const DeviceInfo* d = c.get((uint8_t)poll);
+      if (!d) continue;
+      id_text(id, sizeof id, d->c0.device_id);
+      type_text(ty, sizeof ty, d->c0);
+      j.begin_obj()
+          .key("dir").integer(poll)
+          .key("tag").str(d->has13 ? d->c13.tag : "")
+          .key("tag_largo").str_latin1(d->has20 ? d->c20.long_tag : "")
+          .key("fabricante").str(text_or(hart::manufacturer_text(d->c0.manufacturer()), "?"))
+          .key("fabricante_id").integer(d->c0.manufacturer())
+          .key("tipo").str(ty)
+          .key("id").str(id)
+          .key("hart").integer(d->c0.hart_revision)
+          .key("info").boolean(d->info_done)
+          .end_obj();
+    }
+  }
+  j.end_arr();
+}
+
+void Api::hart_obj_(JsonOut& j) {
+  HartService* s = app_.hart();
+  j.key("hart");
+  if (!s) { j.null(); return; }
+  uint8_t cur = 0, last = 0;
+  bool sc = s->scanning(cur, last);
+  j.begin_obj()
+      .key("portadora").boolean(s->master().carrier())
+      .key("escucha").boolean(s->sniffing())
+      .key("op").str(s->op_name())
+      .key("maestro").str(s->master().primary() ? "primario" : "secundario");
+  j.key("scan").begin_obj().key("activo").boolean(sc).key("dir").integer(cur).key("hasta").integer(last).end_obj();
+  j.key("mensaje").begin_obj().key("seq").integer((long)s->message_seq()).key("texto").str(s->last_message()).end_obj();
+  j.key("en_vivo");
+  if (s->live()) j.integer(s->current_poll());
+  else j.null();
+  devices_arr_(j);
+  j.end_obj();
+}
+
+void Api::state_(JsonOut& j) {
+  j.begin_obj()
+      .key("t").integer((long)app_.now_ms())
+      .key("version").str(HART_DIY_APP_VERSION)
+      .key("nucleo").str(HART_CORE_VERSION);
+  meas_(j);
+  loop_obj_(j);
+  j.key("escritura").begin_obj()
+      .key("dip").boolean(app_.write_switch_on())
+      .key("compilada").boolean(HART_ALLOW_WRITES != 0)
+      .key("disponible").boolean(false)       // S3: la placa solo lee (las escrituras llegan en S5)
+      .end_obj();
+  hart_obj_(j);
+  j.key("log_seq").integer(messages_ ? (long)messages_->seq() : 0L);
+  j.key("tramas_seq").integer(frames_ ? (long)frames_->seq() : 0L);
+  j.end_obj();
+}
+
+// -------------------------------------------------------------------- modo
+void Api::power_(const HttpRequest& q, HttpResponse& r) {
+  bool on = false;
+  if (!body_get_bool(q.body, "on", on)) { error_(r, 400, "falta {\"on\": true|false} en el cuerpo"); return; }
+  App::ModeReply m = app_.request_mode(on);
+  char txt[200];
+  if (!m.accepted) snprintf(txt, sizeof txt, "%s", hart::loop_event_text(m.ev));
+  else if (on && m.already) snprintf(txt, sizeof txt, "ya esta en modo ALIMENTAR (K1 cerrado)");
+  else if (on) snprintf(txt, sizeof txt, "K1 cerrado: verificando el lazo (%u ms)...", (unsigned)app_.config().loop.settle_ms);
+  else if (m.already) snprintf(txt, sizeof txt, "ya esta en modo LAZO (K1 abierto)");
+  else snprintf(txt, sizeof txt, "%s", hart::loop_event_text(hart::LoopEvent::POWER_OFF));
+  JsonOut j(buf_, cap_);
+  j.begin_obj()
+      .key("aceptado").boolean(m.accepted)
+      .key("ya_estaba").boolean(m.already)
+      .key("modo").str(app_.loop().powered() ? "ALIMENTAR" : "LAZO")
+      .key("k1").boolean(app_.relay_commanded())
+      .key("codigo").str(loop_event_code(m.ev))
+      .key("nivel").str(m.accepted ? "ok" : "error")
+      .key("texto").str(txt)
+      .end_obj();
+  finish_json_(j, r, m.accepted ? 200 : 409);
+}
+
+// --------------------------------------------------------------------- HART
+bool Api::hart_can_start_(char* why, size_t n) const {
+  HartService* s = app_.hart();
+  if (!s) { snprintf(why, n, "esta placa no tiene el maestro HART conectado"); return false; }
+  if (s->sniffing()) { snprintf(why, n, "modo escucha activo: la placa no transmite (apaga la escucha)"); return false; }
+  const char* op = s->op_name();
+  if (op[0] && strcmp(op, "live") != 0) { snprintf(why, n, "hay una operacion HART en curso (%s)", op); return false; }
+  return true;
+}
+
+void Api::scan_post_(const HttpRequest& q, HttpResponse& r) {
+  uint32_t mx = 0;
+  if (strstr(q.body ? q.body : "", "\"max\"") && !body_get_uint(q.body, "max", 63, mx)) {
+    error_(r, 400, "\"max\" debe ser una direccion de 0 a 63");
+    return;
+  }
+  char why[120];
+  if (!hart_can_start_(why, sizeof why)) { error_(r, 409, "%s", why); return; }
+  if (!app_.hart()->start_scan((uint8_t)mx)) { error_(r, 409, "no se pudo empezar el barrido (mira los mensajes)"); return; }
+  JsonOut j(buf_, cap_);
+  j.begin_obj().key("ok").boolean(true).key("hasta").integer((long)mx).end_obj();
+  finish_json_(j, r, 202);
+}
+
+bool Api::addr_arg_(const HttpRequest& q, HttpResponse& r, uint8_t& poll) {
+  uint32_t v = 0;
+  if (!query_get_uint(q.query, "addr", 63, v)) { error_(r, 400, "falta ?addr=N (direccion de sondeo 0..63)"); return false; }
+  poll = (uint8_t)v;
+  return true;
+}
+
+const DeviceInfo* Api::device_or_404_(uint8_t poll, HttpResponse& r) {
+  HartService* s = app_.hart();
+  const DeviceInfo* d = s ? s->cache().get(poll) : nullptr;
+  if (!d) error_(r, 404, "no hay equipo conocido en la direccion %u: escanea primero", poll);
+  return d;
+}
+
+void Api::device_obj_(JsonOut& j, const DeviceInfo& d) {
+  const hart::Cmd0& c = d.c0;
+  char id[16], ty[12], st[160];
+  id_text(id, sizeof id, c.device_id);
+  type_text(ty, sizeof ty, c);
+  j.key("dir").integer(d.poll).key("info").boolean(d.info_done);
+  j.key("identidad").begin_obj()
+      .key("fabricante").str(text_or(hart::manufacturer_text(c.manufacturer()), "?"))
+      .key("fabricante_id").integer(c.manufacturer())
+      .key("tipo").str(ty)
+      .key("id").str(id)
+      .key("hart").integer(c.hart_revision)
+      .key("rev_equipo").integer(c.device_revision)
+      .key("rev_sw").integer(c.software_revision)
+      .key("rev_hw").integer(c.hardware_revision)
+      .key("preambulos").integer(c.min_preambles_m2s);
+  j.key("contador_config");
+  if (c.has_h6) j.integer(c.config_change_counter); else j.null();
+  j.end_obj();
+  j.key("tag").str(d.has13 ? d.c13.tag : "");
+  j.key("tag_largo").str_latin1(d.has20 ? d.c20.long_tag : "");
+  j.key("descriptor").str(d.has13 ? d.c13.descriptor : "");
+  j.key("fecha");
+  if (d.has13) {
+    char f[16];
+    snprintf(f, sizeof f, "%02u/%02u/%u", d.c13.day, d.c13.month, d.c13.year);
+    j.str(f);
+  } else {
+    j.null();
+  }
+  j.key("mensaje").str(d.has12 ? d.c12.message : "");
+  j.key("rango");
+  if (d.has15) {
+    const hart::Cmd15& k = d.c15;
+    j.begin_obj()
+        .key("lrv").num(k.lrv).key("urv").num(k.urv)
+        .key("unidades").str(text_or(hart::unit_text(k.range_units), "?"))
+        .key("amortiguamiento_s").num(k.damping_s)
+        .key("funcion").str(text_or(hart::transfer_function_text(k.transfer_fn), "?"))
+        .key("alarma").str(text_or(hart::alarm_selection_text(k.alarm_code), "?"))
+        .key("proteccion").str(text_or(hart::write_protect_text(k.write_protect), "?"))
+        .key("protegido").boolean(k.write_protect == 1)
+        .end_obj();
+  } else {
+    j.null();
+  }
+  j.key("sensor");
+  if (d.has14) {
+    j.begin_obj()
+        .key("serie").integer((long)d.c14.sensor_serial)
+        .key("inferior").num(d.c14.lower_limit).key("superior").num(d.c14.upper_limit)
+        .key("unidades").str(text_or(hart::unit_text(d.c14.units), "?"))
+        .key("span_min").num(d.c14.min_span)
+        .end_obj();
+  } else {
+    j.null();
+  }
+  hart::device_status_text(d.last_status, st, sizeof st);
+  j.key("estado").begin_obj().key("byte").integer(d.last_status).key("texto").str(st).end_obj();
+  j.key("estado_adicional");
+  if (d.has48) {
+    char hx[3 * sizeof d.st48 + 1];
+    size_t k = 0;
+    for (uint8_t i = 0; i < d.st48_len; i++) k += (size_t)snprintf(hx + k, sizeof hx - k, i ? " %02X" : "%02X", d.st48[i]);
+    hx[k] = '\0';
+    j.str(hx);
+  } else {
+    j.null();
+  }
+}
+
+void Api::device_(const HttpRequest& q, HttpResponse& r) {
+  uint8_t poll = 0;
+  if (!addr_arg_(q, r, poll)) return;
+  const DeviceInfo* d = device_or_404_(poll, r);
+  if (!d) return;
+  HartService& s = *app_.hart();
+  bool reading = strcmp(s.op_name(), "info") == 0 && s.current_poll() == poll;
+  // Falta algo de 'info' (TAG largo, rango, sensor, mensaje): se lee, como mucho cada 10 s
+  uint32_t now = app_.now_ms();
+  char why[120];
+  if (!d->info_done && !reading && hart_can_start_(why, sizeof why) &&
+      (!info_tried_[poll] || (uint32_t)(now - info_try_t_[poll]) >= 10000u)) {
+    info_tried_[poll] = true;
+    info_try_t_[poll] = now;
+    reading = s.start_info(poll);
+  }
+  JsonOut j(buf_, cap_);
+  j.begin_obj();
+  device_obj_(j, *d);
+  j.key("leyendo").boolean(reading);
+  j.end_obj();
+  finish_json_(j, r);
+}
+
+void Api::pv_(const HttpRequest& q, HttpResponse& r) {
+  uint8_t poll = 0;
+  if (!addr_arg_(q, r, poll)) return;
+  const DeviceInfo* d = device_or_404_(poll, r);
+  if (!d) return;
+  HartService& s = *app_.hart();
+  bool live = !s.sniffing() && s.start_live(poll) && s.live() && s.current_poll() == poll;
+  uint32_t now = app_.now_ms();
+  auto age = [&](uint32_t t) { return (long)(uint32_t)(now - t); };
+
+  JsonOut j(buf_, cap_);
+  j.begin_obj().key("dir").integer(poll).key("t").integer((long)now).key("en_vivo").boolean(live);
+  const char* op = s.op_name();
+  j.key("ocupado").str(live ? "" : (s.sniffing() ? "escucha" : op));
+  float pv = 0;
+  uint8_t pu = 0;
+  uint32_t tpv = 0;
+  j.key("pv");
+  if (d->pv(pv, pu, tpv)) {
+    j.begin_obj().key("valor").num(pv).key("unidades").str(text_or(hart::unit_text(pu), "?"))
+        .key("codigo_unidades").integer(pu).key("edad_ms").integer(age(tpv)).end_obj();
+  } else {
+    j.null();
+  }
+  // corriente: la más reciente entre el cmd 3 y el cmd 2
+  j.key("ma");
+  bool use2 = d->has2 && (!d->has3 || (int32_t)(d->t2 - d->t3) > 0);
+  if (d->has3 || d->has2) {
+    j.begin_obj().key("valor").num(use2 ? d->c2.current_ma : d->c3.current_ma, 3)
+        .key("edad_ms").integer(age(use2 ? d->t2 : d->t3)).end_obj();
+  } else {
+    j.null();
+  }
+  j.key("porcentaje");
+  if (d->has2) j.begin_obj().key("valor").num(d->c2.percent, 2).key("edad_ms").integer(age(d->t2)).end_obj();
+  else j.null();
+  j.key("vars").begin_arr();
+  if (d->has3) {
+    static const char* const NAMES[4] = {"PV", "SV", "TV", "QV"};
+    for (int i = 1; i < d->c3.n_vars && i < 4; i++) {
+      j.begin_obj().key("nombre").str(NAMES[i]).key("valor").num(d->c3.value[i])
+          .key("unidades").str(text_or(hart::unit_text(d->c3.units[i]), "?")).end_obj();
+    }
+  }
+  j.end_arr();
+  if (d->has3) j.key("vars_edad_ms").integer(age(d->t3));
+  char st[160];
+  hart::device_status_text(d->last_status, st, sizeof st);
+  j.key("estado").begin_obj().key("byte").integer(d->last_status).key("texto").str(st).end_obj();
+  j.key("rango");
+  if (d->has15) {
+    j.begin_obj().key("lrv").num(d->c15.lrv).key("urv").num(d->c15.urv)
+        .key("unidades").str(text_or(hart::unit_text(d->c15.range_units), "?")).end_obj();
+  } else {
+    j.null();
+  }
+  // lectura en vivo
+  const HartService::LiveStats& ls = s.live_stats();
+  bool mine = ls.poll == poll && ls.reads > 0;
+  j.key("lecturas_por_s").num(mine ? ls.rate_hz() : 0.0f, 2)
+      .key("lecturas").integer(mine ? (long)ls.reads : 0L)
+      .key("fallas_seguidas").integer(mine ? (long)ls.fails_in_row : 0L)
+      .key("error").str(mine ? ls.last_error : "");
+  // la corriente medida por la placa (shunt), comparable solo con un equipo en la dir 0
+  hart::LoopMeasurement m;
+  bool mok = app_.meas().get(m);
+  const char* nota = "";
+  bool comparable = false;
+  if (!mok) nota = "sin medicion (ADS1115)";
+  else if (fabsf(m.loop_ma) < 0.5f) nota = "en modo LAZO la corriente no pasa por el shunt de la placa";
+  else if (poll != 0 || s.cache().count() > 1) nota = "multidrop: el lazo lleva la suma de todos los equipos";
+  else comparable = true;
+  j.key("medido").begin_obj();
+  j.key("ma");
+  if (mok) j.num(m.loop_ma, 3); else j.null();
+  j.key("comparable").boolean(comparable).key("nota").str(nota).end_obj();
+  j.end_obj();
+  finish_json_(j, r);
+}
+
+void Api::sniff_post_(const HttpRequest& q, HttpResponse& r) {
+  bool on = false;
+  if (!body_get_bool(q.body, "on", on)) { error_(r, 400, "falta {\"on\": true|false} en el cuerpo"); return; }
+  HartService* s = app_.hart();
+  if (!s) { error_(r, 409, "esta placa no tiene el maestro HART conectado"); return; }
+  app_.note_activity();
+  if (s->sniffing() != on) s->set_sniff(on);
+  JsonOut j(buf_, cap_);
+  j.begin_obj().key("escucha").boolean(s->sniffing()).end_obj();
+  finish_json_(j, r);
+}
+
+void Api::log_get_(const HttpRequest& q, HttpResponse& r, LineLog* log, const char* name) {
+  uint32_t since = 0;
+  if (q.query && strstr(q.query, "since=") && !query_get_uint(q.query, "since", 0xFFFFFFFFu, since)) {
+    error_(r, 400, "?since= debe ser un numero de secuencia");
+    return;
+  }
+  JsonOut j(buf_, cap_);
+  j.begin_obj();
+  if (strcmp(name, "tramas") == 0) j.key("escucha").boolean(app_.hart() && app_.hart()->sniffing());
+  if (!log) {
+    j.key("seq").integer(0).key("perdidas").integer(0).key(name).begin_arr().end_arr().end_obj();
+    finish_json_(j, r);
+    return;
+  }
+  uint32_t first = since + 1, oldest = log->oldest();
+  uint32_t lost = (oldest && first < oldest) ? oldest - first : 0;
+  if (first < oldest) first = oldest;
+  j.key("seq").integer((long)log->seq()).key("perdidas").integer((long)lost);
+  j.key(name).begin_arr();
+  for (uint32_t k = first; k && k <= log->seq(); k++) {
+    const LineLog::Line* l = log->get(k);
+    if (!l) continue;
+    j.begin_obj().key("seq").integer((long)l->seq).key("t").integer((long)l->t);
+    if (strcmp(name, "tramas") == 0) j.key("eco").boolean(l->flags & 1);
+    j.key("texto").str(l->text).end_obj();
+  }
+  j.end_arr().end_obj();
+  finish_json_(j, r);
+}
+
+void Api::stats_(HttpResponse& r) {
+  JsonOut j(buf_, cap_);
+  j.begin_obj();
+  HartService* s = app_.hart();
+  j.key("maestro");
+  if (s) {
+    const HartMaster::Stats& t = s->master().stats();
+    j.begin_obj()
+        .key("rol").str(s->master().primary() ? "primario" : "secundario")
+        .key("peticiones").integer((long)t.requests).key("ok").integer((long)t.ok)
+        .key("ok_primera").integer((long)t.ok_first_try).key("intentos").integer((long)t.attempts)
+        .key("reintentos").integer((long)t.retries).key("rechazadas").integer((long)t.refused)
+        .key("sin_respuesta").integer((long)t.no_response).key("tramas_malas").integer((long)t.bad_frames)
+        .key("error_com").integer((long)t.comm_errors).key("ocupado").integer((long)t.busy)
+        .key("tramas_oidas").integer((long)t.frames_seen).key("eco_propio").integer((long)t.own_echoes)
+        .key("otras").integer((long)t.other_frames).key("burst").integer((long)t.burst_frames)
+        .end_obj();
+    const HartService::LiveStats& ls = s->live_stats();
+    j.key("en_vivo").begin_obj()
+        .key("activo").boolean(s->live()).key("dir").integer(ls.poll)
+        .key("lecturas").integer((long)ls.reads).key("ok").integer((long)ls.ok)
+        .key("fallas_seguidas").integer((long)ls.fails_in_row)
+        .key("pv_por_s").num(ls.rate_hz(), 2).key("error").str(ls.last_error)
+        .end_obj();
+  } else {
+    j.null();
+  }
+  j.key("ads1115_fallas").integer((long)app_.meas().failures());
+  j.end_obj();
+  finish_json_(j, r);
+}
+
+void Api::stop_(HttpResponse& r) {
+  HartService* s = app_.hart();
+  bool had = s && s->busy();
+  if (had) s->stop();
+  JsonOut j(buf_, cap_);
+  j.begin_obj().key("ok").boolean(true).key("habia_operacion").boolean(had).end_obj();
+  finish_json_(j, r);
+}
+
+// ------------------------------------------------------------ inventario
+namespace {
+// CSV para Excel: UTF-8 con BOM, coma como separador, punto decimal, textos entre comillas
+struct Csv {
+  char* out;
+  size_t cap, n = 0;
+  bool overflow = false, first = true;
+  Csv(char* o, size_t c) : out(o), cap(c) { if (cap) out[0] = '\0'; }
+  void put(char c) {
+    if (overflow || n + 1 >= cap) { overflow = true; return; }
+    out[n++] = c;
+    out[n] = '\0';
+  }
+  void puts(const char* s) { while (*s) put(*s++); }
+  void sep() { if (!first) put(','); first = false; }
+  void text(const char* s) {
+    sep();
+    put('"');
+    for (; *s; s++) { if (*s == '"') put('"'); put(*s); }
+    put('"');
+  }
+  void latin1(const char* s) {        // ISO Latin-1 -> UTF-8
+    sep();
+    put('"');
+    for (const unsigned char* p = (const unsigned char*)s; *p; p++) {
+      if (*p == '"') put('"');
+      if (*p < 0x80) put((char)*p);
+      else { put((char)(0xC0 | (*p >> 6))); put((char)(0x80 | (*p & 0x3F))); }
+    }
+    put('"');
+  }
+  void num(double v, const char* fmt = "%.7g") {
+    sep();
+    if (isnan(v) || isinf(v)) return;
+    char t[32];
+    snprintf(t, sizeof t, fmt, v);
+    puts(t);
+  }
+  void integer(long v) { char t[24]; snprintf(t, sizeof t, "%ld", v); sep(); puts(t); }
+  void empty() { sep(); }
+  void row_end() { puts("\r\n"); first = true; }
+};
+}  // namespace
+
+static const char* const INVENTORY_FIELDS[] = {
+    "direccion", "tag", "long_tag", "descriptor", "message", "fecha", "fabricante_id", "fabricante",
+    "tipo_equipo", "id_equipo", "hart_rev", "rev_equipo", "rev_sw", "rev_hw", "lrv", "urv", "unidades",
+    "amortiguamiento_s", "funcion_transferencia", "alarma", "proteccion_escritura", "numero_serie_sensor",
+    "limites_sensor", "ma_medido", "v_bornes", "info_completa"};
+static const int N_INVENTORY_FIELDS = (int)(sizeof INVENTORY_FIELDS / sizeof INVENTORY_FIELDS[0]);
+
+// mA medidos por la placa: solo con un equipo en la dirección 0 y corriente por el shunt
+static bool measured_for(const App& a, const DeviceCache& c, uint8_t poll, float& ma, float& v, bool& vok) {
+  hart::LoopMeasurement m;
+  vok = a.meas().get(m);
+  v = m.terminal_v;
+  ma = m.loop_ma;
+  return vok && poll == 0 && c.count() == 1 && fabsf(m.loop_ma) >= 0.5f;
+}
+
+void Api::inventory_obj_(JsonOut& j, const DeviceInfo& d) {
+  const hart::Cmd0& c = d.c0;
+  char id[16], ty[12], f[16], lim[64];
+  id_text(id, sizeof id, c.device_id);
+  type_text(ty, sizeof ty, c);
+  j.begin_obj();
+  j.key("direccion").integer(d.poll);
+  j.key("tag").str(d.has13 ? d.c13.tag : "");
+  j.key("long_tag").str_latin1(d.has20 ? d.c20.long_tag : "");
+  j.key("descriptor").str(d.has13 ? d.c13.descriptor : "");
+  j.key("message").str(d.has12 ? d.c12.message : "");
+  j.key("fecha");
+  if (d.has13) { snprintf(f, sizeof f, "%02u/%02u/%u", d.c13.day, d.c13.month, d.c13.year); j.str(f); }
+  else j.null();
+  j.key("fabricante_id").integer(c.manufacturer());
+  j.key("fabricante").str(text_or(hart::manufacturer_text(c.manufacturer()), "?"));
+  j.key("tipo_equipo").str(ty);
+  j.key("id_equipo").str(id);
+  j.key("hart_rev").integer(c.hart_revision);
+  j.key("rev_equipo").integer(c.device_revision);
+  j.key("rev_sw").integer(c.software_revision);
+  j.key("rev_hw").integer(c.hardware_revision);
+  if (d.has15) {
+    j.key("lrv").num(d.c15.lrv).key("urv").num(d.c15.urv);
+    j.key("unidades").str(text_or(hart::unit_text(d.c15.range_units), "?"));
+    j.key("amortiguamiento_s").num(d.c15.damping_s);
+    j.key("funcion_transferencia").str(text_or(hart::transfer_function_text(d.c15.transfer_fn), "?"));
+    j.key("alarma").str(text_or(hart::alarm_selection_text(d.c15.alarm_code), "?"));
+    j.key("proteccion_escritura").str(text_or(hart::write_protect_text(d.c15.write_protect), "?"));
+  } else {
+    j.key("lrv").null().key("urv").null().key("unidades").null().key("amortiguamiento_s").null();
+    j.key("funcion_transferencia").null().key("alarma").null().key("proteccion_escritura").null();
+  }
+  if (d.has14) {
+    snprintf(lim, sizeof lim, "%.7g .. %.7g %s", d.c14.lower_limit, d.c14.upper_limit,
+             text_or(hart::unit_text(d.c14.units), "?"));
+    j.key("numero_serie_sensor").integer((long)d.c14.sensor_serial).key("limites_sensor").str(lim);
+  } else {
+    j.key("numero_serie_sensor").null().key("limites_sensor").null();
+  }
+  float ma = 0, v = 0;
+  bool vok = false;
+  bool cmp = measured_for(app_, app_.hart()->cache(), d.poll, ma, v, vok);
+  j.key("ma_medido");
+  if (cmp) j.num(ma, 3); else j.null();
+  j.key("v_bornes");
+  if (vok) j.num(v, 2); else j.null();
+  j.key("info_completa").boolean(d.info_done);
+  j.end_obj();
+}
+
+size_t Api::inventory_csv_(char* out, size_t cap, const DeviceCache& cache, int only_poll) {
+  Csv c(out, cap);
+  c.puts("\xEF\xBB\xBF");   // BOM: Excel lee los acentos del TAG largo
+  for (int i = 0; i < N_INVENTORY_FIELDS; i++) c.text(INVENTORY_FIELDS[i]);
+  c.row_end();
+  char id[16], ty[12], f[16], lim[64];
+  for (int poll = 0; poll < 64; poll++) {
+    if (only_poll >= 0 && poll != only_poll) continue;
+    const DeviceInfo* dp = cache.get((uint8_t)poll);
+    if (!dp) continue;
+    const DeviceInfo& d = *dp;
+    const hart::Cmd0& k = d.c0;
+    id_text(id, sizeof id, k.device_id);
+    type_text(ty, sizeof ty, k);
+    c.integer(d.poll);
+    c.text(d.has13 ? d.c13.tag : "");
+    c.latin1(d.has20 ? d.c20.long_tag : "");
+    c.text(d.has13 ? d.c13.descriptor : "");
+    c.text(d.has12 ? d.c12.message : "");
+    if (d.has13) { snprintf(f, sizeof f, "%02u/%02u/%u", d.c13.day, d.c13.month, d.c13.year); c.text(f); }
+    else c.empty();
+    c.integer(k.manufacturer());
+    c.text(text_or(hart::manufacturer_text(k.manufacturer()), "?"));
+    c.text(ty);
+    c.text(id);
+    c.integer(k.hart_revision);
+    c.integer(k.device_revision);
+    c.integer(k.software_revision);
+    c.integer(k.hardware_revision);
+    if (d.has15) {
+      c.num(d.c15.lrv);
+      c.num(d.c15.urv);
+      c.text(text_or(hart::unit_text(d.c15.range_units), "?"));
+      c.num(d.c15.damping_s);
+      c.text(text_or(hart::transfer_function_text(d.c15.transfer_fn), "?"));
+      c.text(text_or(hart::alarm_selection_text(d.c15.alarm_code), "?"));
+      c.text(text_or(hart::write_protect_text(d.c15.write_protect), "?"));
+    } else {
+      for (int e = 0; e < 7; e++) c.empty();
+    }
+    if (d.has14) {
+      c.integer((long)d.c14.sensor_serial);
+      snprintf(lim, sizeof lim, "%.7g .. %.7g %s", d.c14.lower_limit, d.c14.upper_limit,
+               text_or(hart::unit_text(d.c14.units), "?"));
+      c.text(lim);
+    } else {
+      c.empty();
+      c.empty();
+    }
+    float ma = 0, v = 0;
+    bool vok = false;
+    if (measured_for(app_, cache, d.poll, ma, v, vok)) c.num(ma, "%.3f"); else c.empty();
+    if (vok) c.num(v, "%.2f"); else c.empty();
+    c.text(d.info_done ? "si" : "no");
+    c.row_end();
+  }
+  return c.overflow ? 0 : c.n;
+}
+
+void Api::export_(const HttpRequest& q, HttpResponse& r) {
+  char fmt[8] = "json";
+  if (q.query && strstr(q.query, "fmt=") && !query_get(q.query, "fmt", fmt, sizeof fmt)) fmt[0] = '\0';
+  bool csv = strcmp(fmt, "csv") == 0;
+  if (!csv && strcmp(fmt, "json") != 0) { error_(r, 400, "?fmt= debe ser json o csv"); return; }
+  int only = -1;
+  if (q.query && strstr(q.query, "addr=")) {
+    uint8_t p = 0;
+    if (!addr_arg_(q, r, p)) return;
+    if (!device_or_404_(p, r)) return;
+    only = p;
+  }
+  HartService* s = app_.hart();
+  if (!s || s->cache().count() == 0) { error_(r, 404, "no hay equipos que exportar: escanea primero"); return; }
+  if (csv) {
+    size_t n = inventory_csv_(buf_, cap_, s->cache(), only);
+    if (!n) { error_(r, 500, "el inventario no cabe en el bufer de la API (%u bytes)", (unsigned)cap_); return; }
+    r.status = 200;
+    r.content_type = "text/csv; charset=utf-8";
+    r.filename = "inventario_hart.csv";
+    r.data = buf_;
+    r.len = n;
+    return;
+  }
+  JsonOut j(buf_, cap_);
+  j.begin_obj()
+      .key("formato").str("inventario HART DIY")
+      .key("version").str(HART_DIY_APP_VERSION)
+      .key("t_ms").integer((long)app_.now_ms());
+  j.key("equipos").begin_arr();
+  for (int poll = 0; poll < 64; poll++) {
+    if (only >= 0 && poll != only) continue;
+    const DeviceInfo* d = s->cache().get((uint8_t)poll);
+    if (d) inventory_obj_(j, *d);
+  }
+  j.end_arr().end_obj();
+  finish_json_(j, r);
+  if (r.status == 200) r.filename = "inventario_hart.json";
+}
+
+}  // namespace app

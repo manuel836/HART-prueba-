@@ -65,6 +65,14 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
   largo), transacciones completas maestro↔transmisor simulado, constructores y códigos de
   respuesta de escritura, candados de escritura, ajuste 4-20 mA asistido contra un DAC
   simulado con error, y enclavamientos de la alimentación de lazo.
+- ✅ Interfaz web y API (S3): la página del teléfono (modo oscuro, letras y botones grandes,
+  28 KB sin CDNs) y una API JSON portable, la misma para el ESP32 y la placa virtual. Desde
+  la página se cambia de modo con el enclavamiento visible, se escanea, se ve la PV en vivo
+  (~2.1 veces/s) con la barra 4-20 mA y una gráfica de 2 min, se escucha el lazo y se
+  exporta el inventario a JSON y CSV. 115 pruebas de la API en PC, 79 en
+  `sim/pruebas/s3_api.txt` y una prueba HTTP real en el CI. Para probarla en tu PC:
+  `make -C sim && sim/placa_virtual --escenario banco_hart7 --web 8080` y abre
+  `http://localhost:8080` (o `http://<IP-de-tu-PC>:8080` en el teléfono, en la misma red WiFi).
 - ✅ Canal HART analógico (S2b): el mismo `FskTx`/`FskRx` del ESP32 sobre el lazo simulado con el
   front-end y el ADC; `ruido_alto` (150 mVpp, hum, ruido, reloj +1.5 %) con 1000 transacciones al
   100 %, `selftest` 100/100, `fs`, `level`, `tone` y capturas `cap 1` que decodifican
@@ -81,7 +89,7 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
 - ✅ PCB: conectividad comprobada contra el netlist, DRC geométrico sin violaciones,
   plano de tierra sin islas, escala 1:1.
 - ⏳ Pendiente en hardware real (lo hace Claude Code contigo): drivers ADC/DAC/ADS1115
-  del ESP32, interfaz web y pruebas con transmisores reales. El hardware v2 no se ha
+  del ESP32, el servidor web del ESP32 (WiFi) y pruebas con transmisores reales. El hardware v2 no se ha
   armado todavía: sigue la puesta en marcha paso a paso de `docs/hardware.md`.
 
 ## Estado y siguientes pasos
@@ -100,7 +108,7 @@ pieza. Después se arma el hardware ([`docs/guia_fisica.md`](docs/guia_fisica.md
 | S0. Núcleo del módem, protocolo, escritura con candados, alimentación de lazo (probado en PC) | ✅ |
 | S1. Interfaces de hardware y placa virtual: medición, relevador, enclavamientos | ✅ |
 | S2. Canal HART virtual (modo bytes y analógico) y maestro HART | ✅ |
-| S3. Interfaz web y API | ⏳ |
+| S3. Interfaz web y API | ✅ |
 | S4. Ajustes y calibración | ⏳ |
 | S5. Escritura, prueba de lazo y ajuste 4-20 mA | ⏳ |
 | S6. Drivers del ESP32 (compilados) | ⏳ |

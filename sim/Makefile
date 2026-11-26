@@ -7,12 +7,21 @@ CORE_SRC = $(wildcard $(FW)/src/hart/*.cpp)
 APP_SRC = $(wildcard $(FW)/src/app/*.cpp)
 SIM_SRC = placa_virtual.cpp modelo_placa.cpp kv_archivo.cpp json_mini.cpp canal_hart.cpp phy_analogica.cpp
 HDRS = $(wildcard *.h devices/*.h ../tests/sim_channel.h $(FW)/src/hart/*.h $(FW)/src/app/*.h $(FW)/src/hal/*.h) $(FW)/config.h
+# Servidor web (cpp-httplib): su propia unidad de compilación, se compila una sola vez
+WEB_OBJ = servidor_web.o
+LIBS = -lm -pthread
+ifeq ($(OS),Windows_NT)
+  LIBS += -lws2_32
+endif
 GUIONES = $(sort $(wildcard pruebas/*.txt))
 
 all: placa_virtual
 
-placa_virtual: $(SIM_SRC) $(APP_SRC) $(CORE_SRC) $(HDRS)
-	$(CXX) $(CXXFLAGS) -o $@ $(SIM_SRC) $(APP_SRC) $(CORE_SRC) -lm -pthread
+placa_virtual: $(SIM_SRC) $(APP_SRC) $(CORE_SRC) $(HDRS) $(WEB_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $(SIM_SRC) $(APP_SRC) $(CORE_SRC) $(WEB_OBJ) $(LIBS)
+
+$(WEB_OBJ): servidor_web.cpp servidor_web.h third_party/cpp-httplib/httplib.h
+	$(CXX) $(CXXFLAGS) -c -o $@ servidor_web.cpp
 
 # Capturas que deja pruebas/s2_ruido.txt ('cap 1' + 'sim captura') y lo que debe decodificar
 CAP_STX = capturas/s2_autoprueba.txt
@@ -46,11 +55,19 @@ capturas-py:
 	@for c in $(CAP_ACK); do grep -q "OK  ACK" $$c.py.txt || { echo "FALLA: sin respuesta decodificada en $$c"; exit 1; }; done
 	@echo "capturas-py: tools/analyze_capture.py decodifica las 3 capturas"
 
+# El servidor web REAL (cpp-httplib) en tiempo real, con peticiones HTTP (Python sin extras)
+web-test: placa_virtual
+	python3 prueba_web.py
+
+# La página: web/index.html -> ../firmware/hart_diy/src/app/ui_page.h (la cabecera va en el repo)
+ui-check:
+	python3 ../tools/gen_ui_page.py --check
+
 ../tests/hart_decode:
 	$(MAKE) -C ../tests hart_decode
 
 clean:
-	rm -f placa_virtual placa_virtual.exe
+	rm -f placa_virtual placa_virtual.exe $(WEB_OBJ)
 	rm -rf capturas
 
-.PHONY: all test guiones capturas capturas-py clean
+.PHONY: all test guiones capturas capturas-py web-test ui-check clean

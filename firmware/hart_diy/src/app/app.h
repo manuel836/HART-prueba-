@@ -7,6 +7,8 @@
 // S2: attach_hart() conecta el maestro HART (scan, info, pv, status, raw, bench, sniff,
 //     stats, stop) y attach_modem() las pruebas del módem (fs, level, cap, tone,
 //     selftest). El LED de la DevKit sigue a la portadora.
+// S3: request_mode() es el ÚNICO camino para cambiar de modo, para la CLI y para la web;
+//     last_loop_event() guarda el último aviso del lazo para mostrarlo tal cual.
 #pragma once
 #include "../../config.h"
 #include "../hal/board_io.h"
@@ -57,6 +59,23 @@ public:
   bool calibrating() const { return cal_.kind != CalKind::NO_CAL; }
   void note_activity() { t_activity_ = clock_.now_ms(); }   // reinicia el apagado automático
   HartService* hart() { return hart_svc_; }
+  const AppConfig& config() const { return cfg_; }
+  uint32_t now_ms() const { return clock_.now_ms(); }
+
+  // Cambio de modo con los enclavamientos de hart::LoopPower (CLI 'power' y POST /api/power).
+  // ALIMENTAR: accepted = false si se negó (ev dice por qué; K1 sigue abierto). Si se aceptó,
+  // K1 se cerró y LoopPower verifica el lazo durante settle_ms (el resultado llega como evento).
+  struct ModeReply {
+    bool accepted = false;
+    bool already = false;          // ya estaba en ese modo
+    hart::LoopEvent ev = hart::LoopEvent::NONE;
+  };
+  ModeReply request_mode(bool power);
+
+  struct LoopEventRecord { hart::LoopEvent ev = hart::LoopEvent::NONE; uint32_t t = 0; uint32_t seq = 0; };
+  const LoopEventRecord& last_loop_event() const { return last_ev_; }
+  // ms que faltan para el apagado automático (0 si no está alimentando o si está desactivado)
+  uint32_t auto_off_remaining_ms() const;
 
 private:
   enum class CalKind : uint8_t { NO_CAL, CURRENT, VOLTAGE };
@@ -98,6 +117,7 @@ private:
   ModemTools* modem_ = nullptr;
   bool hart_cmds_ = false, modem_cmds_ = false;
   uint32_t t_poll_ = 0, t_activity_ = 0;
+  LoopEventRecord last_ev_;
   bool begun_ = false;
 };
 

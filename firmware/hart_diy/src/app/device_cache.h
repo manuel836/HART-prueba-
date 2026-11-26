@@ -12,6 +12,9 @@ struct DeviceInfo {
   hart::Address long_addr;
   hart::Cmd0  c0;
   bool has12 = false, has13 = false, has14 = false, has15 = false, has20 = false, has3 = false, has2 = false;
+  bool has1 = false;
+  bool info_done = false;                  // ya se leyó todo lo de 'info' (para exportar)
+  hart::Cmd1  c1;
   hart::Cmd12 c12;
   hart::Cmd13 c13;
   hart::Cmd14 c14;
@@ -24,6 +27,18 @@ struct DeviceInfo {
   bool     has48 = false;
   uint8_t  last_status = 0;                // byte de estado del equipo de la última respuesta
   uint32_t t_seen = 0;
+  uint32_t t1 = 0, t2 = 0, t3 = 0;         // cuándo llegó el último cmd 1, 2 y 3 (ms)
+
+  // La PV más reciente, venga del cmd 1 o del cmd 3
+  bool pv(float& value, uint8_t& units, uint32_t& t) const {
+    bool a = has1, b = has3 && c3.n_vars >= 1;
+    if (!a && !b) return false;
+    bool use1 = a && (!b || (int32_t)(t1 - t3) >= 0);
+    value = use1 ? c1.pv : c3.value[0];
+    units = use1 ? c1.units : c3.units[0];
+    t = use1 ? t1 : t3;
+    return true;
+  }
 };
 
 class DeviceCache {

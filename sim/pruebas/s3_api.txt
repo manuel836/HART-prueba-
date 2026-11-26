@@ -1,0 +1,175 @@
+# S3 — API web sobre la placa virtual completa (gemelo de H4: "Web en el iPhone: escanear,
+# PV en vivo, cambiar de modo, exportar"). Criterios de docs/PLAN.md (S3): escanear, PV >= 2
+# veces/s, cambiar de modo con el enclavamiento visible y exportar JSON y CSV.
+# 'sim api' llama a la MISMA app::Api que sirve el ESP32 y 'placa_virtual --web'; 'sim
+# navegador' hace lo que la página (/api/state y /api/pv cada 300 ms) en tiempo virtual.
+
+== banco_hart7: la pagina y el estado inicial (modo LAZO, K1 abierto, escritura bloqueada)
+> sim escenario banco_hart7
+> sim api GET /
+? \[api\] 200 text/html; charset=utf-8
+? pagina de [0-9]+ bytes: <title>HART DIY</title>
+> sim api GET /api/state
+? "modo":"LAZO","k1":false
+? "escritura":\{"dip":false,"compilada":true,"disponible":false\}
+? "maestro":"secundario"
+? "equipos":\[\]
+
+== banco_hart7: ALIMENTAR desde la web pasa por los enclavamientos de LoopPower
+> sim api POST /api/power {"on":true}
+? \[api\] 200
+? "aceptado":true,"ya_estaba":false,"modo":"ALIMENTAR","k1":true
+? verificando el lazo \(300 ms\)
+> sim tiempo paso 500
+> sim api GET /api/meas
+? "codigo":"POWER_ON","nivel":"ok","texto":"lazo alimentado por la placa"
+?num "ma":([0-9.]+) 11.9 12.3
+?num "v":([0-9.]+) 17 20
+> sim estado
+? K1=cerrado
+
+== banco_hart7: escanear, leer el equipo y PV en vivo >= 2 veces/s
+> sim api POST /api/scan {"max":0}
+? \[api\] 202
+> sim espera
+> sim api GET /api/scan
+? "tag":"PT-101".*"id":"0x123456","hart":7,"info":false
+? "texto":"scan: 1 equipo\(s\) en 0..0
+> sim api GET /api/device?addr=0
+? "leyendo":true
+> sim espera
+> sim api GET /api/device?addr=0
+? "info":true
+? "tag_largo":"PT-101 CALDERA 2 VAPOR"
+? "rango":\{"lrv":0,"urv":1000,"unidades":"kPa","amortiguamiento_s":0.4,"funcion":"lineal"
+> sim navegador 20000 0
+?num la PV cambio [0-9]+ veces = ([0-9.]+) actualizaciones/s 2.0 2.4
+? \(0 sin lectura en vivo\)
+? "en_vivo":true
+? "pv":\{"valor":500,"unidades":"kPa"
+? "porcentaje":\{"valor":50.00
+? "comparable":true
+> sim api GET /api/stats
+? "en_vivo":\{"activo":true,"dir":0
+? "sin_respuesta":0,"tramas_malas":0
+
+== banco_hart7: exportar a inventario (CSV para Excel y JSON)
+> sim api GET /api/export?fmt=csv
+? \[api\] 200 text/csv; charset=utf-8  archivo=inventario_hart.csv
+? ^"direccion","tag","long_tag","descriptor","message","fecha","fabricante_id","fabricante","tipo_equipo","id_equipo","hart_rev"
+? ^0,"PT-101","PT-101 CALDERA 2 VAPOR","PRESION VAPOR","CALDERA 2 LINEA PRINCIPAL","23/11/2026",38,"Rosemount","0x2606","0x123456",7
+? ,0,1000,"kPa",0.4,"lineal","alta \(upscale\)","no protegido",[0-9]+,"-100 .. 2000 kPa",12\.[0-9]+,1[0-9]\.[0-9]+,"si"
+> sim api GET /api/export?fmt=json
+? archivo=inventario_hart.json
+? "equipos":\[\{"direccion":0,"tag":"PT-101"
+? "info_completa":true
+
+== banco_hart7: la CLI y la web ven los mismos mensajes; volver a LAZO
+> sim api GET /api/log?since=0
+? \[lazo\] lazo alimentado por la placa
+? \[hart\] scan: 1 equipo\(s\)
+> sim api POST /api/power {"on":false}
+? \[api\] 200
+? "modo":"LAZO","k1":false
+> sim estado
+? K1=abierto
+
+== lazo_vivo: la web NO puede alimentar un lazo energizado (409 con el porque, tal cual)
+> sim escenario lazo_vivo
+> sim api POST /api/power {"on":true}
+? \[api\] 409
+? "aceptado":false,"ya_estaba":false,"modo":"LAZO","k1":false,"codigo":"LIVE_LOOP_DETECTED","nivel":"error"
+? hay voltaje en bornes: es un lazo energizado. Usa el modo LAZO \(no se alimento\)
+> sim estado
+? K1=abierto
+> sim api GET /api/state
+? "codigo":"LIVE_LOOP_DETECTED","nivel":"error"
+
+== lazo_vivo: escucha desde la web: se ve al DCS (maestro primario) y la placa no transmite
+> sim api POST /api/sniff {"on":true}
+? "escucha":true
+> sim bus reset
+> sim tiempo paso 3000
+> sim api GET /api/sniff?since=0
+? "escucha":true
+? "eco":false,"texto":"OK  STX\(maestro->equipo\) dir=0 M1 cmd=0
+? ACK\(equipo->maestro\)
+! "eco":true
+> sim api POST /api/scan {}
+? \[api\] 409
+? modo escucha activo
+> sim api POST /api/sniff {"on":false}
+? "escucha":false
+
+== cuatro_hilos: con JP2 y corriente por el shunt, tampoco se alimenta
+> sim escenario cuatro_hilos
+> sim api POST /api/power {"on":true}
+? \[api\] 409
+? "codigo":"ACTIVE_SOURCE_DETECTED"
+? transmisor de 4 hilos con JP2
+
+== fallas: corto con el lazo alimentado -> la web ve la sobrecorriente y K1 abierto
+> sim escenario fallas
+> sim api POST /api/power {"on":true}
+? \[api\] 200
+> sim tiempo paso 500
+> sim falla corto
+> sim tiempo paso 1000
+> sim api GET /api/state
+? "modo":"LAZO","k1":false
+? "codigo":"OVERCURRENT","nivel":"error","texto":"sobrecorriente o corto en bornes: se apago la alimentacion"
+
+== sin_nada: escanear sin nada conectado da la pista de la CLI
+> sim escenario sin_nada
+> sim api POST /api/scan {"max":0}
+> sim espera
+> sim api GET /api/scan
+? ningun equipo respondio en 0..0 .*El lazo no tiene voltaje: en banco usa 'power on'
+> sim api GET /api/pv?addr=0
+? \[api\] 404
+? escanea primero
+> sim api GET /api/export?fmt=csv
+? \[api\] 404
+
+== multidrop: 3 equipos, exportar los 3 y PV en vivo de uno (>= 2 veces/s)
+> sim escenario multidrop
+> power on
+> sim tiempo paso 500
+> sim api POST /api/scan {"max":15}
+> sim espera
+> sim api GET /api/scan
+? scan: 3 equipo\(s\) en 0..15
+? "dir":1,"tag":"PT-301".*"dir":2,"tag":"TT-302".*"dir":3,"tag":"LT-303"
+> sim navegador 10000 2
+?num = ([0-9.]+) actualizaciones/s 2.0 2.4
+? "pv":\{"valor":64.5,"unidades":"degC"
+? "comparable":false,"nota":"multidrop: el lazo lleva la suma de todos los equipos"
+> sim api GET /api/export?fmt=csv
+? ^1,"PT-301"
+? ^2,"TT-302"
+? ^3,"LT-303"
+# en multidrop la corriente medida es la suma de los 3: ma_medido queda vacio (solo V en bornes)
+? ^1,"PT-301".*,,1[0-9]\.[0-9]+,"(si|no)"\s*$
+! ^[0-9],"[A-Z]+-[0-9]+".*,[0-9]+\.[0-9]{3},1[0-9]\.[0-9]+,"(si|no)"
+
+== protegido: la proteccion contra escritura se ve en los datos del equipo
+> sim escenario protegido
+> power on
+> sim tiempo paso 500
+> sim api POST /api/scan {"max":2}
+> sim espera
+> sim api GET /api/device?addr=1
+> sim espera
+> sim api GET /api/device?addr=1
+? "proteccion":"protegido contra escritura","protegido":true
+
+== errores de la API: ruta, metodo, datos
+> sim api GET /api/nada
+? \[api\] 404
+? "error":"no existe: /api/nada"
+> sim api POST /api/state
+? \[api\] 405
+> sim api POST /api/power {}
+? \[api\] 400
+> sim api GET /api/device?addr=99
+? \[api\] 400

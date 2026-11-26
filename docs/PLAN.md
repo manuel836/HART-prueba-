@@ -89,6 +89,10 @@ resumen corto. No se avanza de fase si los criterios de aceptación no se cumple
   cambiar de modo con el enclavamiento visible, exportar JSON y CSV.
 - Pruebas de la API en el CI; capturas de pantalla en el PR.
 
+Hecho: `tests/test_api.cpp`, `sim/pruebas/s3_api.txt`, `make -C sim web-test` y las
+capturas de `docs/img/s3_*.png`. La PV en vivo llega a ~2.1 veces/s; a 1200 bps el cmd 1
+da como mucho ~2.3, así que el cmd 3 y el cmd 2 van cada 4 s y cada 8 s.
+
 ## S4 — Ajustes y calibración
 
 1. `Settings` en `KvStore` (archivo JSON en la PC, NVS en el ESP32): amplitud de TX,

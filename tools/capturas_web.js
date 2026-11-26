@@ -1,0 +1,62 @@
+// capturas_web.js — Capturas de la página (S3) con Chromium sin pantalla, en tamaño de teléfono.
+//
+//   cd sim && ./placa_virtual --escenario banco_hart7 --web 18080 &
+//   node tools/capturas_web.js http://127.0.0.1:18080 docs/img banco
+//   cd sim && ./placa_virtual --escenario lazo_vivo --web 18081 &
+//   node tools/capturas_web.js http://127.0.0.1:18081 docs/img lazo
+//
+// Requiere Playwright (npm i playwright; o el que ya traiga el entorno). No corre en el CI:
+// las capturas se guardan en docs/img/ y se muestran en el PR.
+const { chromium, devices } = require("playwright");
+
+const base = process.argv[2] || "http://127.0.0.1:18080";
+const dir = process.argv[3] || ".";
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  const modo = process.argv[4] || "banco";
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ ...devices["iPhone 13"], acceptDownloads: true });
+  const page = await ctx.newPage();
+  const errores = [];
+  page.on("pageerror", e => errores.push(String(e)));
+  page.on("console", m => { if (m.type() === "error") errores.push(m.text()); });
+  page.on("dialog", d => d.accept());           // confirma "¿Alimentar el lazo...?"
+  await page.goto(base);
+  await sleep(1500);
+  const out = { modo, errores };
+
+  if (modo === "banco") {
+    // banco_hart7: inicio, ALIMENTAR, escanear, equipo en vivo, exportar CSV
+    await page.screenshot({ path: `${dir}/s3_1_inicio.png` });
+    await page.click("#b-alim");
+    await sleep(1500);
+    await page.click("#b-scan");
+    await page.waitForSelector("#lista button", { timeout: 20000 });
+    await sleep(15000);                          // info + varios segundos en vivo (gráfica)
+    await page.evaluate(() => document.getElementById("eq").scrollIntoView());
+    await page.screenshot({ path: `${dir}/s3_2_equipo.png` });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: `${dir}/s3_3_completa.png`, fullPage: true });
+    const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), page.click("#b-csv")]);
+    await dl.saveAs(`${dir}/inventario_hart.csv`);
+    out.descarga = dl.suggestedFilename();
+    out.pv = await page.textContent("#e-pv");
+    out.vivo = await page.textContent("#e-live");
+  } else {
+    // lazo_vivo: ALIMENTAR se niega (enclavamiento) y la escucha muestra al DCS
+    await page.click("#b-alim");
+    await sleep(1200);
+    out.evento = await page.textContent("#ev");
+    out.k1 = await page.textContent("#k1");
+    await page.screenshot({ path: `${dir}/s3_5_lazo_vivo.png` });
+    await page.click("#b-sniff");
+    await page.click("#b-sn-on");
+    await sleep(4000);
+    await page.evaluate(() => document.getElementById("sn").scrollIntoView());
+    await page.screenshot({ path: `${dir}/s3_4_escucha.png` });
+    await page.click("#b-sn-on");
+  }
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch(e => { console.error(e); process.exit(1); });

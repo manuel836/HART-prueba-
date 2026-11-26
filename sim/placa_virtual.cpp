@@ -7,6 +7,8 @@
 //   placa_virtual [--escenario <nombre|archivo.json>] [--kv <ajustes.json>]
 //                                                    CLI interactiva (tiempo real)
 //   placa_virtual --script <guion.txt> [-v]          corre un guion y verifica la salida
+//   placa_virtual --escenario banco_hart7 --web 8080 además sirve la página y la API (S3)
+//                                                    en http://localhost:8080 y en la red local
 //
 // Formato de los guiones (sim/pruebas/*.txt):
 //   # comentario            == título de sección
@@ -17,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,14 +33,17 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "../firmware/hart_diy/src/app/api.h"
 #include "../firmware/hart_diy/src/app/app.h"
 #include "../firmware/hart_diy/src/app/cli.h"
+#include "../firmware/hart_diy/src/app/line_log.h"
 #include <filesystem>
 #include "canal_hart.h"
 #include "phy_analogica.h"
 #include "hal_sim.h"
 #include "json_mini.h"
 #include "modelo_placa.h"
+#include "servidor_web.h"
 
 namespace sim {
 
@@ -47,16 +53,26 @@ static bool on_off(const char* s, bool& out) {
   return false;
 }
 
-// El "ESP32" de la placa virtual: la App y sus piezas HART. Se recrea en cada reinicio.
+// El "ESP32" de la placa virtual: la App, sus piezas HART y la API web. Se recrea en cada
+// reinicio. Todo escribe a través de LogConsole: la consola real y la bitácora de la web.
 struct Firmware {
+  static const size_t API_BUF = 24 * 1024;   // el mismo búfer que tendrá el ESP32
   Firmware(hal::BoardIO& io, hal::MeasIO& ads, hal::Clock& reloj, hal::KvStore& kv, hal::Console& con,
            hal::HartPhy& phy)
-      : app(io, ads, reloj, kv, con), master(phy), svc(master, cache, con), modem(master, phy, con) {}
+      : con_log(con, mensajes, reloj), app(io, ads, reloj, kv, con_log), master(phy), svc(master, cache, con_log),
+        modem(master, phy, con_log), buf(API_BUF), api(app, buf.data(), buf.size()) {
+    svc.set_frame_log(&tramas);
+    api.set_logs(&mensajes, &tramas);
+  }
+  app::LineLog mensajes, tramas;
+  app::LogConsole con_log;
   app::App app;
   app::HartMaster master;
   app::DeviceCache cache;
   app::HartService svc;
   app::ModemTools modem;
+  std::vector<char> buf;
+  app::Api api;
 };
 
 static void copiar(char* dst, size_t n, const std::string& s) {
@@ -231,6 +247,34 @@ public:
 
   double factor() const { return factor_; }
 
+  // Una petición a la API del firmware (la usan 'sim api', 'sim navegador' y el servidor web)
+  RespuestaWeb api(const PeticionWeb& p) {
+    app::HttpRequest rq;
+    rq.method = p.metodo.c_str();
+    rq.path = p.ruta.c_str();
+    rq.query = p.consulta.c_str();
+    rq.body = p.cuerpo.c_str();
+    app::HttpResponse rs;
+    fw_->api.handle(rq, rs);
+    RespuestaWeb r;
+    r.status = rs.status;
+    r.tipo = rs.content_type ? rs.content_type : "";
+    r.archivo = rs.filename ? rs.filename : "";
+    r.permitir = rs.allow ? rs.allow : "";
+    if (rs.data && rs.len) r.cuerpo.assign(rs.data, rs.len);
+    if (p.metodo == "HEAD") r.cuerpo.clear();
+    return r;
+  }
+  RespuestaWeb api(const std::string& metodo, const std::string& objetivo, const std::string& cuerpo = "") {
+    PeticionWeb p;
+    p.metodo = metodo;
+    size_t q = objetivo.find('?');
+    p.ruta = objetivo.substr(0, q);
+    if (q != std::string::npos) p.consulta = objetivo.substr(q + 1);
+    p.cuerpo = cuerpo;
+    return api(p);
+  }
+
 private:
   std::string resolver_ruta_(const std::string& nombre) const {
     if (nombre.find(".json") != std::string::npos) return nombre;
@@ -323,6 +367,8 @@ private:
         "  sim analogico                   canal analogico: senal, ruido, hum, bytes demodulados\n"
         "  sim ruido <mVrms> | sim hum <Vpp> [Hz] | sim senal <mVpp>   (modo analogico)\n"
         "  sim captura <archivo>           guarda la ultima captura de 'cap' (#CAPTURE ... #END)\n"
+        "  sim api GET|POST <ruta> [json]  una peticion a la API web (p. ej. sim api GET /api/pv?addr=0)\n"
+        "  sim navegador <ms> [dir]        hace lo que la pagina: /api/state y /api/pv cada 300 ms\n"
         "  sim tiempo paso <ms>            avanza el reloj virtual\n"
         "  sim tiempo x1|x10|x<n>          velocidad del reloj en modo interactivo\n");
   }
@@ -347,8 +393,79 @@ private:
     con.printf("[sim] equipo %s: %s %s\n", argv[2], what, argv[4]);
   }
 
+  // 'sim api GET /api/state' -> "[api] 200 application/json..." y el cuerpo
+  void sim_api_(int argc, char** argv) {
+    if (argc < 4) { con.write("uso: sim api GET|POST <ruta[?consulta]> [cuerpo json sin espacios]\n"); return; }
+    std::string cuerpo;
+    for (int i = 4; i < argc; i++) cuerpo += (i > 4 ? " " : "") + std::string(argv[i]);
+    std::string metodo = argv[2];
+    for (auto& ch : metodo) ch = (char)std::toupper((unsigned char)ch);
+    RespuestaWeb r = api(metodo, argv[3], cuerpo);
+    con.printf("[api] %d %s%s%s\n", r.status, r.tipo.c_str(), r.archivo.empty() ? "" : "  archivo=",
+               r.archivo.c_str());
+    std::string c = r.cuerpo;
+    if (c.rfind("\xEF\xBB\xBF", 0) == 0) c.erase(0, 3);   // BOM del CSV
+    if (r.tipo.rfind("text/html", 0) == 0) {
+      size_t a = c.find("<title>"), b = c.find("</title>");
+      con.printf("[api] pagina de %u bytes: %s\n", (unsigned)r.cuerpo.size(),
+                 a != std::string::npos && b != std::string::npos ? c.substr(a, b + 8 - a).c_str() : "(sin titulo)");
+      return;
+    }
+    if (!c.empty() && c.back() != '\n') c += '\n';
+    con.write(c.c_str());
+  }
+
+  // Lo que hace la página con un equipo elegido: /api/state y /api/pv cada 300 ms. Cuenta las
+  // veces que llega una PV NUEVA (la mide la página, no el firmware).
+  void sim_navegador_(int argc, char** argv) {
+    float f = 0;
+    if (argc < 3 || !app::parse_float(argv[2], f) || f < 1 || f > 3600000) {
+      con.write("uso: sim navegador <ms> [dir]\n");
+      return;
+    }
+    int dir = 0;
+    if (argc >= 4 && app::parse_float(argv[3], f) && f >= 0 && f <= 63) dir = (int)f;
+    uint32_t ms = (uint32_t)std::atof(argv[2]), fin = reloj_.t + ms;
+    uint32_t nuevas = 0, t_primera = 0, t_ultima = 0, pedidas = 0, sin_vivo = 0;
+    double ultima = -1;
+    std::string resp;
+    const std::string pv_q = "/api/pv?addr=" + std::to_string(dir);
+    while (reloj_.t < fin) {
+      api("GET", "/api/state");
+      RespuestaWeb r = api("GET", pv_q);
+      pedidas++;
+      resp = r.cuerpo;
+      JsonPlano j;
+      std::string err;
+      if (r.status == 200 && j.parse(r.cuerpo, err)) {
+        if (!j.booleano("en_vivo", false)) sin_vivo++;
+        if (j.tiene("pv.edad_ms")) {
+          double t_pv = j.num("t", 0) - j.num("pv.edad_ms", 0);
+          if (t_pv != ultima) {
+            if (ultima >= 0) {          // la primera solo marca el arranque
+              if (!nuevas) t_primera = (uint32_t)ultima;
+              nuevas++;
+              t_ultima = (uint32_t)t_pv;
+            }
+            ultima = t_pv;
+          }
+        }
+      }
+      avanzar(300);
+    }
+    double s = (t_ultima > t_primera) ? (t_ultima - t_primera) / 1000.0 : 0.0;
+    con.printf("[sim] navegador: %u peticiones /api/pv en %.1f s (%u sin lectura en vivo); la PV cambio %u veces = "
+               "%.2f actualizaciones/s\n",
+               pedidas, ms / 1000.0, sin_vivo, nuevas, s > 0 ? nuevas / s : 0.0);
+    con.write("[sim] navegador: ultima respuesta ");
+    con.write(resp.c_str());
+    con.write("\n");
+  }
+
   void sim_(int argc, char** argv) {
     if (argc < 2 || app::str_eq(argv[1], "help")) { ayuda_(); return; }
+    if (app::str_eq(argv[1], "api")) { sim_api_(argc, argv); return; }
+    if (app::str_eq(argv[1], "navegador")) { sim_navegador_(argc, argv); return; }
     const char* c = argv[1];
     bool b = false;
     float f = 0;
@@ -583,7 +700,12 @@ static int correr_guion(Placa& p, const std::string& ruta, bool verbose) {
 }
 
 // ----------------------------------------------------------- interactivo
-static int interactivo(Placa& p) {
+static std::atomic<bool> g_salir{false};
+static void al_senal(int) { g_salir = true; }
+
+// placa: candado de la placa (el reloj virtual, la CLI y las peticiones web no corren a la vez).
+// web: con el servidor encendido, sigue corriendo aunque se cierre la entrada (hasta Ctrl+C).
+static int interactivo(Placa& p, std::mutex& placa, bool web) {
   std::mutex mx;
   std::deque<std::string> cola;
   std::atomic<bool> fin{false};
@@ -592,18 +714,20 @@ static int interactivo(Placa& p) {
     while (std::getline(std::cin, l)) { std::lock_guard<std::mutex> g(mx); cola.push_back(l); }
     fin = true;
   });
-  std::printf("Placa virtual HART DIY v2. 'help' = comandos de la placa, 'sim help' = simulacion, Ctrl+D (Ctrl+Z en Windows) = salir.\n> ");
+  std::printf("Placa virtual HART DIY v2. 'help' = comandos de la placa, 'sim help' = simulacion, %s.\n> ",
+              web ? "Ctrl+C = salir" : "Ctrl+D (Ctrl+Z en Windows) = salir");
   std::fflush(stdout);
   using reloj = std::chrono::steady_clock;
   auto t_prev = reloj::now();
   double resto_ms = 0;
-  while (true) {
+  while (!g_salir) {
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     auto ahora = reloj::now();
     resto_ms += std::chrono::duration<double, std::milli>(ahora - t_prev).count() * p.factor();
     t_prev = ahora;
     if (resto_ms >= 1) {
       uint32_t ms = (uint32_t)std::min(resto_ms, 3600000.0);
+      std::lock_guard<std::mutex> g(placa);
       p.avanzar(ms);
       resto_ms -= ms;
     }
@@ -612,13 +736,13 @@ static int interactivo(Placa& p) {
     for (const auto& x : l) {
       std::string t = recortar(x);
       if (t == "salir" || t == "exit") { lector.detach(); return 0; }
-      if (!t.empty()) p.ejecutar(t);
+      if (!t.empty()) { std::lock_guard<std::mutex> g(placa); p.ejecutar(t); }
       std::printf("> ");
       std::fflush(stdout);
     }
-    if (fin && l.empty()) break;
+    if (fin && l.empty() && !web) break;
   }
-  lector.join();
+  if (fin) lector.join(); else lector.detach();
   std::printf("\n");
   return 0;
 }
@@ -632,19 +756,24 @@ static std::string dir_del_programa(const char* argv0) {
 }
 
 int main(int argc, char** argv) {
-  std::string escenario = "sin_nada", guion, kv;
+  std::string escenario = "sin_nada", guion, kv, host = "0.0.0.0";
   bool verbose = false;
+  int puerto = 0;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if ((a == "--escenario" || a == "-e") && i + 1 < argc) escenario = argv[++i];
     else if ((a == "--script" || a == "-s") && i + 1 < argc) guion = argv[++i];
     else if (a == "--kv" && i + 1 < argc) kv = argv[++i];
+    else if (a == "--web" && i + 1 < argc) puerto = std::atoi(argv[++i]);
+    else if (a == "--host" && i + 1 < argc) host = argv[++i];
     else if (a == "-v") verbose = true;
     else {
-      std::printf("uso: %s [--escenario <nombre|archivo.json>] [--kv <ajustes.json>] [--script <guion.txt> [-v]]\n", argv[0]);
+      std::printf("uso: %s [--escenario <nombre|archivo.json>] [--kv <ajustes.json>] [--web <puerto> [--host <ip>]]\n"
+                  "       %s --script <guion.txt> [-v]\n", argv[0], argv[0]);
       return a == "-h" || a == "--help" ? 0 : 2;
     }
   }
+  if (puerto < 0 || puerto > 65535) { std::fprintf(stderr, "puerto invalido\n"); return 2; }
   sim::Placa p(dir_del_programa(argv[0]) + "/escenarios", kv);
   p.con.eco = guion.empty() || verbose;
   std::string err;
@@ -653,5 +782,26 @@ int main(int argc, char** argv) {
     return sim::correr_guion(p, guion, verbose);
   }
   if (!p.cargar_escenario(escenario, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 2; }
-  return sim::interactivo(p);
+  std::mutex placa;
+  sim::ServidorWeb web;
+  if (puerto > 0) {
+    bool ok = web.iniciar(host, puerto, [&](const sim::PeticionWeb& q, sim::RespuestaWeb& r) {
+      std::lock_guard<std::mutex> g(placa);
+      r = p.api(q);
+    }, err);
+    if (!ok) { std::fprintf(stderr, "%s\n", err.c_str()); return 2; }
+    std::printf("[web] pagina y API en http://localhost:%d\n", puerto);
+    for (const auto& ip : sim::direcciones_lan())
+      std::printf("[web] desde el telefono (misma red WiFi): http://%s:%d\n", ip.c_str(), puerto);
+#ifdef _WIN32
+    std::printf("[web] desde el telefono: http://<IP de esta PC>:%d (la IP sale con 'ipconfig'; permite el "
+                "acceso en el aviso del Firewall de Windows)\n", puerto);
+#endif
+    std::fflush(stdout);
+  }
+  std::signal(SIGINT, sim::al_senal);
+  std::signal(SIGTERM, sim::al_senal);
+  int rc = sim::interactivo(p, placa, puerto > 0);
+  web.detener();
+  return rc;
 }

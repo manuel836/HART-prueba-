@@ -7,13 +7,15 @@ del hardware. Diseño completo en [`docs/simulacion.md`](../docs/simulacion.md).
 ```
 firmware/hart_diy/src/hal/   interfaces (BoardIO, MeasIO, Clock, KvStore, Console, HartPhy)
 firmware/hart_diy/src/app/   App: Meas, BoardLoopPowerIO, WriteSwitch, Cli, ajustes,
-                             HartMaster, DeviceCache, HartService (S2)
+                             HartMaster, DeviceCache, HartService (S2), Api y la página (S3)
 sim/hal_sim.h, kv_archivo    las interfaces implementadas en la PC
 sim/modelo_placa.*           modelo eléctrico (valores de SPICE) + ADS1115 virtual con errores
 sim/canal_hart.*             canal HART en modo bytes: bus, PhyBytes, equipos y DCS (S2)
 sim/phy_analogica.*          canal HART en modo analógico: FSK, ruido, front-end y ADC (S2b)
 sim/devices/sim_device.h     transmisor HART simulado (lo comparte tests/)
-sim/placa_virtual.cpp        programa: CLI interactiva y ejecutor de guiones
+sim/placa_virtual.cpp        programa: CLI interactiva, ejecutor de guiones y servidor web (S3)
+sim/servidor_web.*           servidor HTTP con cpp-httplib (sim/third_party/, licencia MIT)
+sim/prueba_web.py            prueba HTTP en tiempo real contra placa_virtual --web (CI)
 sim/escenarios/*.json        qué hay conectado en bornes, puentes e interruptores
 sim/pruebas/*.txt            guiones de aceptación (uno por fase)
 ```
@@ -29,6 +31,8 @@ make -C sim capturas-py                      # las mismas capturas con tools/ana
 sim/placa_virtual --escenario banco_hart7    # CLI interactiva en tiempo real
 sim/placa_virtual --escenario banco_hart7 --kv ajustes.json   # guarda la calibración en un archivo
 sim/placa_virtual --script sim/pruebas/s1_enclavamientos.txt -v   # un guion, mostrando toda la salida
+sim/placa_virtual --escenario banco_hart7 --web 8080   # ademas sirve la pagina y la API (S3)
+make -C sim web-test                         # la API por HTTP en tiempo real (Python sin extras)
 ```
 
 En la CLI funcionan los mismos comandos que en el ESP32 (`help`) y además los de
@@ -123,9 +127,61 @@ captura (un mensaje del firmware que se coló entre las muestras): solo leen cue
 | `sim analogico` | canal analógico: señal de los equipos, ganancia de TX, ruido, hum, bytes demodulados |
 | `sim ruido <mVrms>` / `sim hum <Vpp> [Hz]` / `sim senal <mVpp>` | cambian el canal analógico en vivo |
 | `sim captura <archivo>` | guarda la última captura de `cap` (`#CAPTURE` … `#END`) para los decodificadores |
+| `sim api GET\|POST <ruta> [json]` | una petición a la API web, sin servidor (p. ej. `sim api GET /api/pv?addr=0`, `sim api POST /api/power {"on":true}`; el JSON sin espacios) |
+| `sim navegador <ms> [dir]` | hace lo que la página durante `<ms>` (`/api/state` y `/api/pv` cada 300 ms) y cuenta cuántas veces cambió la PV |
 
 Con equipos HART en el escenario, `sim tx <mA>` fuerza la salida del equipo 1 (como el
 transmisor en prueba de lazo desde sus botones) y `sim pv 1 <valor>` la libera.
+
+## La página web y la API (S3)
+
+```
+make -C sim
+sim/placa_virtual --escenario banco_hart7 --web 8080
+[web] pagina y API en http://localhost:8080
+[web] desde el telefono (misma red WiFi): http://192.168.1.50:8080
+```
+
+- **En la PC**: abre `http://localhost:8080`.
+- **En el teléfono**: conéctalo a la misma red WiFi que la PC y abre la dirección que
+  imprime la placa virtual (`http://<IP-de-tu-PC>:8080`). En Windows, la IP sale con
+  `ipconfig` (la de "Adaptador de LAN inalámbrica Wi-Fi"), y la primera vez hay que permitir
+  `placa_virtual` en el aviso del Firewall (redes privadas). Si no carga, revisa que el
+  teléfono no esté en datos móviles ni en una red de invitados aislada.
+- Con el ESP32 (S6) será igual, pero conectándote al WiFi de la placa.
+- La CLI sigue funcionando mientras tanto (por ejemplo `sim pv 1 650` para mover la PV y
+  verla en la página, o `sim escenario lazo_vivo` para ver el enclavamiento). Ctrl+C sale.
+- `--host 127.0.0.1` la deja solo para la PC.
+
+La página es `web/index.html` (un solo archivo, sin CDNs, < 80 KB); `tools/gen_ui_page.py`
+la convierte en `firmware/hart_diy/src/app/ui_page.h`, que es lo que sirven el ESP32 y la
+placa virtual. Si cambias la página, corre `python3 tools/gen_ui_page.py` (el CI lo revisa
+con `--check`).
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /` | la página |
+| `GET /api/state` | todo lo de la pantalla principal: medición, modo, K1, último aviso del lazo, DIP ESCRITURA, portadora, escaneo, equipos |
+| `GET /api/meas` | mA, V, modo, K1 y el último aviso del lazo |
+| `POST /api/power {"on":true\|false}` | ALIMENTAR o LAZO por `hart::LoopPower`; 409 si se negó, con el texto de `loop_event_text()` |
+| `POST /api/scan {"max":N}` / `GET /api/scan` | escanea 0..N (202) / avance y equipos |
+| `GET /api/device?addr=N` | todo lo leído del equipo; si falta algo, lanza la lectura (`info`) |
+| `GET /api/pv?addr=N` | lectura **en vivo**: la empieza o la renueva y devuelve PV, mA, %, SV/TV/QV, estado y la corriente medida por la placa |
+| `POST /api/sniff {"on":…}` / `GET /api/sniff?since=S` | modo escucha / tramas oídas, descritas |
+| `GET /api/log?since=S` | los mismos mensajes que la CLI |
+| `GET /api/stats` / `POST /api/stop` | estadísticas del maestro / cancela la operación |
+| `GET /api/export?fmt=json\|csv[&addr=N]` | inventario (descarga; CSV con BOM para Excel) |
+
+**Lectura en vivo.** Mientras la página la pida (cada 300 ms; se detiene sola 3 s después
+de la última petición), la placa lee sin parar al equipo elegido. Usa el cmd 1, que tiene
+la respuesta más corta (~0.43 s por transacción a 1200 bps). El cmd 3 (mA y SV/TV/QV) va
+cada 4 s y el cmd 2 (% del rango) cada 8 s. Así la PV se refresca unas 2.1 veces por
+segundo; es lo más que da HART a 1200 bps sin dejar de leer la corriente. Cualquier
+operación (escanear, `info`, la CLI) la interrumpe sin cortar la trama que está en el aire.
+
+**Solo lectura.** Ninguna ruta manda escrituras: las peticiones HART que lanza la API son
+de la lista blanca `hart::is_read_command()` (`tests/test_api.cpp` lo verifica trama por
+trama). Las escrituras llegan en S5, por `hart::check_write()` y `hart::WriteSession`.
 
 ## Escenarios
 

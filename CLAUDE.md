@@ -147,16 +147,20 @@ firmware/hart_diy/         sketch de Arduino (abrir hart_diy.ino en Arduino IDE)
     hart_write_guard.*     candados, sesión de 2 pasos, vigilante de corriente fija
     hart_trim.*            ajuste asistido 4-20 mA (40/45/46) y prueba de lazo
     loop_power.*           modos LAZO/ALIMENTAR con enclavamiento; escalas del ADS1115
-tests/                     pruebas en PC (make test): 150 del núcleo + app_tests + master_tests + sketch_check
+tests/                     pruebas en PC (make test): 150 del núcleo + app_tests + master_tests + api_tests + sketch_check
+  fakes_hal.h, fake_bus.h  dobles de src/hal/ y PHY HART falsa (los comparten las pruebas de la app)
   sim_channel.h            canal simulado: lazo + front-end + ADC del ESP32
   sim_device.h             incluye sim/devices/sim_device.h (transmisor HART simulado)
   arduino_stub/            Arduino.h falso con las macros del core: compila el sketch en PC
-sim/                       placa virtual (sim/LEEME.md): placa_virtual (CLI; --web en S3), modelo_placa,
+sim/                       placa virtual (sim/LEEME.md): placa_virtual (CLI; --web PUERTO), modelo_placa,
                            canal_hart (bus HART en modo bytes, equipos, DCS), phy_analogica (FSK,
                            ruido, front-end y ADC; usa tests/sim_channel.h), devices/sim_device.h,
-                           escenarios/*.json, pruebas/*.txt (guiones); make -C sim test
-web/                       (S3) fuente de la página web; S7: demo WebAssembly
-tools/                     decodificador de capturas, DSP de referencia en Python, AFE
+                           escenarios/*.json, pruebas/*.txt (guiones); make -C sim test / web-test
+                           servidor_web.* + third_party/cpp-httplib (MIT): la página y la API en la PC
+web/index.html             (S3) LA página (HTML+CSS+JS, sin CDNs, < 80 KB) -> tools/gen_ui_page.py ->
+                           src/app/ui_page.h (no editar a mano); S7: demo WebAssembly
+tools/                     decodificador de capturas, DSP de referencia en Python, AFE, gen_ui_page.py,
+                           capturas_web.js (capturas de la página con Chromium sin pantalla)
 hardware/                  planos_hart_diy_v2.pdf, láminas SVG/PNG, BOM, pcb_ruteada.json
   scripts/netlist.py       FUENTE ÚNICA del circuito (PCB, BOM y verificaciones)
   scripts/                 gen_schematic, sa_place (colocación), gen_pcb (ruteo) + export_pcb,
