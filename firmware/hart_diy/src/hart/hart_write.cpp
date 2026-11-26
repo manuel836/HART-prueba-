@@ -200,10 +200,23 @@ int expected_request_len(uint8_t cmd, uint8_t rev) {
   return -1;
 }
 
-bool is_write_command(uint8_t c) {
-  if (c >= 128 && c <= 253) return true;
-  return expected_request_len(c, 7) >= 0;
+bool is_read_command(uint8_t c) {
+  switch (c) {
+    // universales: identificación, variables, TAG/descriptor, rango, mensaje, TAG largo
+    case 0: case 1: case 2: case 3: case 7: case 8: case 9: case 11: case 12: case 13:
+    case 14: case 15: case 16: case 20: case 21:
+    // práctica común: variables del equipo, estado adicional, asignaciones, canales, estado
+    // del bloqueo, estadísticas y configuración de burst (solo lectura)
+    case 33: case 48: case 50: case 54: case 57: case 60: case 62: case 63: case 70: case 74:
+    case 76: case 80: case 81: case 84: case 86: case 94: case 95: case 105: case 115:
+      return true;
+  }
+  return false;
 }
+
+bool is_write_command(uint8_t c) { return !is_read_command(c); }
+
+bool is_known_write_command(uint8_t c) { return expected_request_len(c, 7) >= 0; }
 
 const char* write_command_name(uint8_t c) {
   switch (c) {

@@ -54,9 +54,20 @@ bool req_no_data(uint8_t cmd, WriteRequest& r);          // 36, 37, 41, 42, 43
 
 // Longitud de datos esperada para la revisión HART dada (-1 = variable / desconocida)
 int  expected_request_len(uint8_t cmd, uint8_t hart_rev);
-// true para los comandos de escritura de arriba y para 128..253 (específicos del
-// fabricante: no sabemos si leen o escriben, así que se tratan como escritura).
+
+// ------------------------------------------------- clasificación (CLAUDE.md §2.1)
+// Lista BLANCA de lecturas conocidas (universales y de práctica común, sin efectos en el
+// equipo): 0-3, 7-9, 11-16, 20, 21, 33, 48, 50, 54, 57, 60, 62, 63, 70, 74, 76, 80, 81,
+// 84, 86, 94, 95, 105 y 115.
+bool is_read_command(uint8_t cmd);
+// TODO lo que no es una lectura conocida es escritura: las de arriba, los específicos
+// del fabricante (128..253), los reservados (254, 255), el 31 (comando extendido) y
+// cualquier comando que no conozcamos (p. ej. 39 grabar EEPROM, 71 bloquear el equipo,
+// 109 control de burst). Es exactamente !is_read_command().
 bool is_write_command(uint8_t cmd);
+// Escrituras que este firmware sabe armar y verificar (las de req_*(): 6, 17-19, 22,
+// 34-47, 49, 59). Las demás escrituras son "desconocidas" y piden modo experto.
+bool is_known_write_command(uint8_t cmd);
 const char* write_command_name(uint8_t cmd);
 
 // ------------------------------------------------------------ respuestas

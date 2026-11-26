@@ -289,6 +289,25 @@ static void test_write_builders() {
   CHECK(req_reset_config_flag(5, 0, r) && r.len == 0);
   CHECK(req_no_data(43, r) && r.len == 0 && !req_no_data(35, r));
   CHECK(is_write_command(35) && is_write_command(200) && !is_write_command(3) && !is_write_command(48));
+  // CLAUDE.md §2.1: lo que no es una lectura conocida es escritura. 39 (grabar EEPROM),
+  // 71 (bloquear equipo), 109 (control de burst), 31 (comando extendido de HART 7, puede
+  // llevar cualquier comando de 16 bits) y los reservados 254/255 NO son lecturas.
+  CHECK(is_write_command(39) && is_write_command(71) && is_write_command(109) && is_write_command(31));
+  CHECK(is_write_command(254) && is_write_command(255) && is_write_command(4) && is_write_command(127));
+  CHECK(is_read_command(0) && is_read_command(3) && is_read_command(11) && is_read_command(48) &&
+        is_read_command(76) && is_read_command(105) && is_read_command(115));
+  CHECK(is_known_write_command(35) && is_known_write_command(6) && !is_known_write_command(39) &&
+        !is_known_write_command(200) && !is_known_write_command(3));
+  {  // los 256 comandos: cada uno es lectura O escritura, nunca las dos; 34 lecturas
+    int reads = 0; bool partition = true, known_ok = true;
+    for (int i = 0; i < 256; i++) {
+      uint8_t c = (uint8_t)i;
+      reads += is_read_command(c);
+      if (is_read_command(c) == is_write_command(c)) partition = false;
+      if (is_known_write_command(c) && is_read_command(c)) known_ok = false;   // ninguna escritura en la lista
+    }
+    CHECK(partition && known_ok && reads == 34);
+  }
   CHECK(classify_rc(35, 14) == RcClass::WARNING && classify_rc(35, 11) == RcClass::ERROR &&
         classify_rc(40, 32) == RcClass::BUSY && classify_rc(40, 0x88) == RcClass::COMM_ERROR);
   std::printf("    cmd35 rc11 -> '%s'\n", write_rc_text(35, 11));
@@ -326,6 +345,17 @@ static void test_guard() {
   CHECK(check_write(r38, c) == GuardResult::SECONDARY_NO_CMD38);
   WriteRequest bad = rng; bad.len = 5; CHECK(check_write(bad, c) == GuardResult::BAD_ARGUMENT);
   WriteRequest rd; rd.cmd = 3; CHECK(check_write(rd, c) == GuardResult::NOT_A_WRITE);
+  // Un comando desconocido (aquí 39, grabar EEPROM) es escritura de alto riesgo: pasa por
+  // todos los candados, pide modo experto y, en lazo vivo, "lazo en manual"
+  WriteRequest unk; unk.cmd = 39; unk.len = 0;
+  CHECK(check_write(unk, c) == GuardResult::NEEDS_EXPERT);
+  k = c; k.switch_on = false; CHECK(check_write(unk, k) == GuardResult::SWITCH_OFF);
+  k = c; k.expert = true; CHECK(check_write(unk, k) == GuardResult::OK);
+  k.loop_mode = LoopMode::LAZO; CHECK(check_write(unk, k) == GuardResult::NEEDS_LOOP_ACK);
+  k.loop_ack = true; CHECK(check_write(unk, k) == GuardResult::OK);
+  WriteRequest u255; u255.cmd = 255; CHECK(check_write(u255, c) == GuardResult::NEEDS_EXPERT);
+  { WriteSession su; uint16_t t = 0;
+    CHECK(su.prepare(unk, c, 1000, t) == GuardResult::NEEDS_EXPERT && !su.pending()); }
   // Sesión
   WriteSession s; uint16_t tok = 0; WriteRequest out;
   CHECK(s.prepare(rng, c, 1000, tok) == GuardResult::OK && s.pending() && tok != 0);
