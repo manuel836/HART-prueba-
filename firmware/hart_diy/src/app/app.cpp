@@ -64,7 +64,38 @@ void App::attach_modem(ModemTools& tools) {
 }
 
 void App::report_(hart::LoopEvent ev) {
-  if (ev != hart::LoopEvent::NONE) con_.printf("[lazo] %s\n", hart::loop_event_text(ev));
+  if (ev == hart::LoopEvent::NONE) return;
+  last_ev_.ev = ev;
+  last_ev_.t = clock_.now_ms();
+  last_ev_.seq++;
+  con_.printf("[lazo] %s\n", hart::loop_event_text(ev));
+}
+
+App::ModeReply App::request_mode(bool power) {
+  note_activity();
+  ModeReply r;
+  if (power) {
+    if (loop_.powered()) { r.accepted = true; r.already = true; return r; }
+    r.ev = loop_.request_power(clock_.now_ms());
+    r.accepted = r.ev == hart::LoopEvent::NONE;
+    report_(r.ev);                         // si se negó, el porqué queda como último evento
+    return r;
+  }
+  r.accepted = true;
+  if (!loop_.powered()) {
+    loop_.request_parallel();              // asegura GPIO19 en bajo
+    r.already = true;
+    return r;
+  }
+  r.ev = loop_.request_parallel();
+  report_(r.ev);
+  return r;
+}
+
+uint32_t App::auto_off_remaining_ms() const {
+  if (!loop_.powered() || !cfg_.auto_off_ms) return 0;
+  uint32_t used = clock_.now_ms() - t_activity_;
+  return used >= cfg_.auto_off_ms ? 0 : cfg_.auto_off_ms - used;
 }
 
 void App::tick() {
@@ -120,24 +151,18 @@ void App::cmd_meas_(void* ctx, int argc, char** argv) {
 void App::cmd_power_(void* ctx, int argc, char** argv) {
   App& a = *static_cast<App*>(ctx);
   a.note_activity();
-  uint32_t now = a.clock_.now_ms();
   if (argc < 2) {
     a.con_.printf("modo %s\n", a.loop_.powered() ? "ALIMENTAR (K1 cerrado)" : "LAZO (K1 abierto)");
     return;
   }
   if (str_eq(argv[1], "on")) {
-    if (a.loop_.powered()) { a.con_.write("ya esta en modo ALIMENTAR (K1 cerrado)\n"); return; }
-    hart::LoopEvent ev = a.loop_.request_power(now);
-    if (ev != hart::LoopEvent::NONE) { a.report_(ev); return; }   // se nego: K1 sigue abierto
+    ModeReply r = a.request_mode(true);
+    if (r.already) { a.con_.write("ya esta en modo ALIMENTAR (K1 cerrado)\n"); return; }
+    if (!r.accepted) return;               // se nego: K1 sigue abierto (el porque ya se imprimio)
     a.con_.printf("GPIO19 en alto (K1 cierra si ARMAR 24V esta en ON); verificando el lazo en %u ms...\n",
                   (unsigned)a.cfg_.loop.settle_ms);
   } else if (str_eq(argv[1], "off")) {
-    if (!a.loop_.powered()) {
-      a.loop_.request_parallel();
-      a.con_.write("ya esta en modo LAZO (K1 abierto)\n");
-      return;
-    }
-    a.report_(a.loop_.request_parallel());
+    if (a.request_mode(false).already) a.con_.write("ya esta en modo LAZO (K1 abierto)\n");
   } else {
     a.con_.write("uso: power on|off\n");
   }

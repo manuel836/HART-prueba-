@@ -62,6 +62,14 @@
 #define HART_RT1_SECONDARY_MS 376     // 375.8 ms
 #define HART_TOKEN_MARGIN_MS  10      // margen sobre RT2 (cubre la detección de portadora)
 #define HART_MAX_DEVICES      16      // equipos que recuerda la caché (multidrop)
+// Lectura en vivo de la web (S3): la PV con el cmd 1 (~0.43 s por transacción con 5
+// preámbulos: unas 2.3 por segundo como máximo a 1200 bps); el cmd 3 (mA y SV/TV/QV) y el
+// cmd 2 (% del rango), más largos, cada tanto. Así la PV se refresca ~2.1 veces/s. Se
+// detiene si la página deja de pedirla durante LEASE.
+#define HART_LIVE_LEASE_MS    3000
+#define HART_LIVE_CMD3_MS     4000
+#define HART_LIVE_CMD2_MS     8000
+#define HART_DIY_APP_VERSION  "0.3.0 (S3)"   // la aplicación (src/app): fase del plan
 
 // ---------------------------------------------------------- SEGURIDAD
 // 1 = el código de escritura se compila, pero CADA escritura sigue pasando por los

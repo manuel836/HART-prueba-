@@ -2,6 +2,7 @@
 #include "hart_service.h"
 #include <ctype.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,17 +53,115 @@ void HartService::register_commands(Cli& cli) {
 
 // ------------------------------------------------------------ operaciones
 bool HartService::can_start_() {
+  if (op_ == Op::LIVE) end_live_();        // la lectura en vivo de la web cede el paso
   if (op_ != Op::NONE) { con_.write("[hart] hay una operacion en curso (stop para cancelarla)\n"); return false; }
   if (m_.listen_only()) { con_.write("[hart] modo escucha activo: la placa no transmite (sniff off para salir)\n"); return false; }
-  if (m_.busy()) { con_.write("[hart] el maestro esta ocupado con una prueba del modem (selftest)\n"); return false; }
+  if (m_.busy() && !stale_) { con_.write("[hart] el maestro esta ocupado con una prueba del modem (selftest)\n"); return false; }
   return true;
+}
+
+const char* HartService::op_name() const {
+  switch (op_) {
+    case Op::NONE: return "";
+    case Op::SCAN: return "scan";
+    case Op::INFO: return "info";
+    case Op::PV: return "pv";
+    case Op::STATUS: return "status";
+    case Op::RAW: return "raw";
+    case Op::BENCH: return "bench";
+    case Op::LIVE: return "live";
+  }
+  return "";
+}
+
+bool HartService::scanning(uint8_t& cur, uint8_t& last) const {
+  if (op_ != Op::SCAN) return false;
+  cur = poll_;
+  last = poll_end_;
+  return true;
+}
+
+void HartService::set_msg_(const char* fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(msg_, sizeof msg_, fmt, ap);
+  va_end(ap);
+  msg_seq_++;
+}
+
+float HartService::LiveStats::rate_hz() const {
+  if (pv_n < 2) return 0.0f;
+  uint32_t newest = pv_t[(pv_i + 7) % 8];
+  uint32_t oldest = pv_t[(pv_i + 8 - pv_n) % 8];
+  uint32_t dt = newest - oldest;
+  return dt ? 1000.0f * (float)(pv_n - 1) / (float)dt : 0.0f;
+}
+
+// --------------------------------------------------------- lectura en vivo
+bool HartService::start_live(uint8_t poll) {
+  if (m_.listen_only() || !cache_.get(poll)) return false;
+  if (op_ == Op::LIVE && poll_ == poll) {  // la página sigue mirando: se renueva el permiso
+    live_until_ = now_ + HART_LIVE_LEASE_MS;
+    note_activity_();
+    return true;
+  }
+  if (op_ != Op::NONE && op_ != Op::LIVE) return false;   // scan, info, ... tienen prioridad
+  if (op_ == Op::LIVE) end_live_();
+  if (m_.busy() && !stale_) return false;  // autoprueba del módem en curso
+  begin_(Op::LIVE, poll);
+  live_ = LiveStats();
+  live_.poll = poll;
+  live_.t_start = now_;
+  live_until_ = now_ + HART_LIVE_LEASE_MS;
+  return true;
+}
+
+// Termina la lectura en vivo SIN cortar la trama en curso: su respuesta llega, se guarda en
+// la caché y la siguiente operación empieza después (nada de tramas truncadas en el lazo).
+void HartService::end_live_() {
+  if (op_ != Op::LIVE) return;
+  if (waiting_) {
+    stale_ = true;
+    stale_poll_ = poll_;
+    stale_cmd_ = cur_cmd_;
+  }
+  op_ = Op::NONE;
+}
+
+void HartService::live_result_(HartMaster::Result r, const hart::Frame& f) {
+  live_.reads++;
+  DeviceInfo* d = cache_.get(poll_);
+  bool ok = r == HartMaster::Result::OK && d && store_(*d, cur_cmd_, f);
+  if (ok) {
+    live_.ok++;
+    if (cur_cmd_ == 1 || cur_cmd_ == 3) {
+      live_.pv_t[live_.pv_i] = now_;
+      live_.pv_i = (uint8_t)((live_.pv_i + 1) % 8);
+      if (live_.pv_n < 8) live_.pv_n++;
+    }
+    if (live_.fails_in_row >= LIVE_REPORT_AFTER) con_.printf("[hart] en vivo: dir %u responde de nuevo\n", poll_);
+    live_.fails_in_row = 0;
+    live_.last_error[0] = '\0';
+    return;
+  }
+  live_.fails_in_row++;
+  if (r == HartMaster::Result::OK)
+    snprintf(live_.last_error, sizeof live_.last_error, "cmd %u: rc %u (%s)", cur_cmd_, f.response_code(),
+             hart::response_code_text(f.response_code()));
+  else
+    snprintf(live_.last_error, sizeof live_.last_error, "cmd %u: %s (%u intento%s)", cur_cmd_, master_result_text(r),
+             m_.attempts(), m_.attempts() == 1 ? "" : "s");
+  if (live_.fails_in_row == LIVE_REPORT_AFTER) {
+    con_.printf("[hart] en vivo: dir %u %s\n", poll_, live_.last_error);
+    if (r == HartMaster::Result::NO_RESPONSE) con_.printf("%s\n", hint_no_device());
+  }
 }
 
 bool HartService::begin_(Op op, uint8_t poll) {
   op_ = op;
   poll_ = poll;
   step_ = 0;
-  waiting_ = false;
+  if (!stale_) waiting_ = false;           // si queda una trama de la lectura en vivo, se espera
   found_ = 0;
   t_start_ = now_;
   const DeviceInfo* d = cache_.get(poll);
@@ -120,6 +219,7 @@ void HartService::stop() {
   m_.clear();
   op_ = Op::NONE;
   waiting_ = false;
+  stale_ = false;
   con_.write("[hart] operacion cancelada\n");
 }
 
@@ -159,6 +259,15 @@ bool HartService::issue_(uint8_t cmd, bool use_long, const uint8_t* data, uint8_
 
 void HartService::tick(uint32_t now) {
   now_ = now;
+  if (stale_) {                            // la última trama de la lectura en vivo
+    if (!m_.done() && m_.busy()) return;
+    if (m_.done() && m_.result() == HartMaster::Result::OK) {
+      if (DeviceInfo* d = cache_.get(stale_poll_)) store_(*d, stale_cmd_, m_.response());
+    }
+    m_.clear();
+    stale_ = false;
+    waiting_ = false;
+  }
   if (op_ == Op::NONE) return;
   if (waiting_) {
     if (!m_.done()) return;
@@ -175,12 +284,11 @@ void HartService::advance_(uint32_t now) {
   if (op_ == Op::SCAN) {
     if (poll_ > poll_end_) {
       float s = (float)(now_ - t_start_) / 1000.0f;
-      if (found_ == 0) {
-        con_.printf("[hart] scan: ningun equipo respondio en 0..%u (%.1f s). ", poll_end_, s);
-        hint_no_device_();
-      } else {
-        con_.printf("[hart] scan: %d equipo(s) en 0..%u (%.1f s)\n", found_, poll_end_, s);
-      }
+      if (found_ == 0)
+        set_msg_("scan: ningun equipo respondio en 0..%u (%.1f s). %s", poll_end_, s, hint_no_device());
+      else
+        set_msg_("scan: %d equipo(s) en 0..%u (%.1f s)", found_, poll_end_, s);
+      con_.printf("[hart] %s\n", msg_);
       finish_();
       return;
     }
@@ -189,11 +297,23 @@ void HartService::advance_(uint32_t now) {
     return;
   }
   if (!identified_) { issue_(0, false); return; }
-  const DeviceInfo* d = cache_.get(poll_);
+  DeviceInfo* d = cache_.get(poll_);
   switch (op_) {
+    case Op::LIVE: {
+      if ((int32_t)(now_ - live_until_) >= 0 || !d) { finish_(); return; }   // la página dejó de pedirla
+      uint8_t cmd = 1;                                  // PV: la respuesta más corta
+      if (!d->has3 || (uint32_t)(now_ - d->t3) >= HART_LIVE_CMD3_MS) cmd = 3;
+      else if (!d->has2 || (uint32_t)(now_ - d->t2) >= HART_LIVE_CMD2_MS) cmd = 2;
+      issue_(cmd, true);
+      return;
+    }
     case Op::INFO:
       while (step_ < N_INFO && INFO_CMDS[step_] == 20 && d && d->c0.hart_revision < 6) step_++;   // TAG largo: HART 6+
-      if (step_ >= N_INFO) { if (d) report_info_(*d); finish_(); return; }
+      if (step_ >= N_INFO) {
+        if (d) { d->info_done = true; report_info_(*d); }
+        finish_();
+        return;
+      }
       issue_(INFO_CMDS[step_], true);
       return;
     case Op::PV:
@@ -264,6 +384,8 @@ void HartService::on_result_(uint32_t now) {
     return;
   }
 
+  if (op_ == Op::LIVE) { live_result_(r, f); return; }
+
   if (cur_cmd_ == 0 && !identified_) {     // identificación previa (cmd 0 con dirección de sondeo)
     if (r == HartMaster::Result::OK) {
       DeviceInfo& d = cache_.upsert(poll_);
@@ -329,15 +451,35 @@ void HartService::on_result_(uint32_t now) {
 bool HartService::store_(DeviceInfo& d, uint8_t cmd, const hart::Frame& f) {
   const uint8_t* p = f.payload();
   uint8_t n = f.payload_len();
+  if (cmd == 0) {
+    hart::Cmd0 c;
+    if (!hart::decode_cmd0(p, n, c)) return false;
+    if (c.device_id != d.c0.device_id || c.manufacturer() != d.c0.manufacturer() ||
+        c.expanded_device_type != d.c0.expanded_device_type) {
+      uint8_t poll = d.poll;               // otro equipo en esa dirección: se olvida lo leído
+      d = DeviceInfo();
+      d.present = true;
+      d.poll = poll;
+    }
+    d.c0 = c;
+    d.long_addr = hart::Address::from_cmd0(p, n, m_.primary());
+  }
   d.last_status = f.device_status();
   d.t_seen = now_;
   switch (cmd) {
-    case 0:
-      if (!hart::decode_cmd0(p, n, d.c0)) return false;
-      d.long_addr = hart::Address::from_cmd0(p, n, m_.primary());
-      return true;
-    case 2: return d.has2 = hart::decode_cmd2(p, n, d.c2);
-    case 3: return d.has3 = hart::decode_cmd3(p, n, d.c3);
+    case 0: return true;
+    case 1:
+      if (!hart::decode_cmd1(p, n, d.c1)) return false;
+      d.t1 = now_;
+      return d.has1 = true;
+    case 2:
+      if (!hart::decode_cmd2(p, n, d.c2)) return false;
+      d.t2 = now_;
+      return d.has2 = true;
+    case 3:
+      if (!hart::decode_cmd3(p, n, d.c3)) return false;
+      d.t3 = now_;
+      return d.has3 = true;
     case 12: return d.has12 = hart::decode_cmd12(p, n, d.c12);
     case 13: return d.has13 = hart::decode_cmd13(p, n, d.c13);
     case 14: return d.has14 = hart::decode_cmd14(p, n, d.c14);
@@ -429,44 +571,43 @@ void HartService::report_pv_(const DeviceInfo& d) {
 void HartService::report_failure_(uint8_t cmd) {
   HartMaster::Result r = m_.result();
   uint8_t n = m_.attempts();
-  con_.printf("[hart] dir %u cmd %u: %s (%u intento%s)", poll_, cmd, master_result_text(r), n, n == 1 ? "" : "s");
+  const char* what = "";
   switch (r) {
-    case HartMaster::Result::BAD_FRAME:
-      con_.write(": revisa ruido, amplitud y la resistencia de 250 ohm del lazo\n");
-      break;
-    case HartMaster::Result::COMM_ERROR:
-      con_.write(": revisa la amplitud de TX y los preambulos\n");
-      break;
-    case HartMaster::Result::DEVICE_BUSY:
-      con_.write(": intenta de nuevo en unos segundos\n");
-      break;
-    default:
-      con_.write("\n");
-      break;
+    case HartMaster::Result::BAD_FRAME: what = ": revisa ruido, amplitud y la resistencia de 250 ohm del lazo"; break;
+    case HartMaster::Result::COMM_ERROR: what = ": revisa la amplitud de TX y los preambulos"; break;
+    case HartMaster::Result::DEVICE_BUSY: what = ": intenta de nuevo en unos segundos"; break;
+    default: break;
   }
+  set_msg_("dir %u cmd %u: %s (%u intento%s)%s", poll_, cmd, master_result_text(r), n, n == 1 ? "" : "s", what);
+  con_.printf("[hart] %s\n", msg_);
+}
+
+const char* HartService::hint_no_device() const {
+  if (!meas_ || !loop_) return "Revisa las conexiones y la resistencia de 250 ohm del lazo";
+  hart::LoopMeasurement m;
+  if (!meas_->get(m)) return "Sin medicion (ADS1115): no se puede saber si el lazo esta alimentado";
+  if (!loop_->powered() && fabsf(m.terminal_v) < 2.0f && fabsf(m.loop_ma) < 0.5f)
+    return "El lazo no tiene voltaje: en banco usa 'power on' (modo ALIMENTAR); en un lazo vivo revisa las conexiones";
+  if (loop_->powered() && m.loop_ma < 3.5f) return "No circula corriente: revisa que el transmisor este conectado";
+  return "Revisa la resistencia de 250 ohm, la polaridad y, si es multidrop, prueba 'scan 15'";
 }
 
 void HartService::hint_no_device_() {
-  if (!meas_ || !loop_) { con_.write("Revisa las conexiones y la resistencia de 250 ohm del lazo\n"); return; }
-  hart::LoopMeasurement m;
-  if (!meas_->get(m)) {
-    con_.write("Sin medicion (ADS1115): no se puede saber si el lazo esta alimentado\n");
-  } else if (!loop_->powered() && fabsf(m.terminal_v) < 2.0f && fabsf(m.loop_ma) < 0.5f) {
-    con_.write("El lazo no tiene voltaje: en banco usa 'power on' (modo ALIMENTAR); en un lazo vivo revisa "
-               "las conexiones\n");
-  } else if (loop_->powered() && m.loop_ma < 3.5f) {
-    con_.write("No circula corriente: revisa que el transmisor este conectado\n");
-  } else {
-    con_.write("Revisa la resistencia de 250 ohm, la polaridad y, si es multidrop, prueba 'scan 15'\n");
-  }
+  const char* h = hint_no_device();
+  con_.printf("%s\n", h);
+  // el resumen de la operación lleva también la pista (para la web)
+  size_t k = strlen(msg_);
+  if (k + 3 < sizeof msg_) snprintf(msg_ + k, sizeof msg_ - k, ". %s", h);
 }
 
 // ------------------------------------------------------------- modo escucha
 void HartService::on_frame_(void* ctx, const hart::Frame& f, bool own_echo, uint32_t now) {
   HartService& s = *static_cast<HartService*>(ctx);
-  if (!s.m_.listen_only()) return;
+  if (!s.m_.listen_only() && !s.frames_) return;
   char d[520];
   hart::describe_frame(f, d, sizeof d);
+  if (s.frames_) s.frames_->add(now, d, own_echo ? 1 : 0);
+  if (!s.m_.listen_only()) return;
   char line[700];
   size_t k = (size_t)snprintf(line, sizeof line, "[sniff] %9.3f s %s", (double)now / 1000.0, own_echo ? "(eco) " : "");
   for (const char* p = d; *p && k + 12 < sizeof line; p++) {

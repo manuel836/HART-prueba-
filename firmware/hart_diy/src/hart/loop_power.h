@@ -61,6 +61,7 @@ public:
   LoopEvent poll(uint32_t now);             // llamar cada ~100 ms
   LoopMode  mode() const { return st_ == St::OFF ? LoopMode::LAZO : LoopMode::ALIMENTAR; }
   bool      powered() const { return st_ != St::OFF; }
+  bool      settling() const { return st_ == St::STARTING; }   // K1 recién cerrado, verificando
   const LoopMeasurement& last() const { return m_; }
 
 private:
