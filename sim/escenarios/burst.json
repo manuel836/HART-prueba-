@@ -1,0 +1,13 @@
+{
+  "nombre": "burst",
+  "descripcion": "banco en ALIMENTAR con un transmisor HART 7 en modo burst (manda su cmd 3 sin que se lo pidan, alternando el turno de los maestros)",
+  "carga": "tx2",
+  "tx_vmin": 10.5,
+  "jp1": true, "jp2": false,
+  "dip_armar": true, "dip_escritura": false,
+  "equipos": [
+    { "tag": "PT-410", "descriptor": "PRESION CABEZAL", "poll": 0, "hart": 7, "fabricante": 38, "tipo": 6, "id": 4194314,
+      "pv": 250.0, "unidades": 12, "lrv": 0.0, "urv": 1000.0, "dac_a": 1.0005, "dac_b": 0.005,
+      "burst": true, "burst_cmd": 3, "pv_rampa": 0.5 }
+  ]
+}

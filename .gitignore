@@ -9,3 +9,4 @@ tests/sketch_check
 tests/app_tests
 sim/placa_virtual
 sim/*.exe
+tests/master_tests

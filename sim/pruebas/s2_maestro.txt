@@ -1,0 +1,242 @@
+# S2a — Maestro HART en modo bytes (gemelo en simulación de H4).
+# Criterios de docs/PLAN.md (S2): scan/info/pv en banco_hart7 y multidrop, 1000 transacciones
+# sin fallas, modo escucha en lazo_vivo sin encimarse con el DCS, burst, HART 5 y errores
+# con mensajes claros. Formato: ver sim/LEEME.md.
+
+== banco_hart7: con el lazo sin alimentar nadie responde, y la placa dice por que
+> sim escenario banco_hart7
+> scan
+> sim espera
+? ningun equipo respondio
+? El lazo no tiene voltaje: en banco usa 'power on'
+
+== banco_hart7: calibracion de mA (para comparar la PV con la medicion de la placa)
+> power on
+> sim tiempo paso 500
+? \[lazo\] lazo alimentado por la placa
+> sim tx 4
+> sim tiempo paso 300
+> cal ma 4.000 20.000
+> sim tiempo paso 500
+> sim tx 20
+> sim tiempo paso 300
+> cal sig
+> sim tiempo paso 500
+? \[cal\] calibracion de mA guardada
+> sim pv 1 500
+? salida 12.011 mA
+> sim tiempo paso 300
+
+== banco_hart7: scan encuentra el equipo
+> scan
+> sim espera
+? \[hart\] dir 0: Rosemount \(0x26\) tipo 0x2606 ID 123456 HART 7  TAG 'PT-101'
+? scan: 1 equipo\(s\) en 0\.\.0
+
+== banco_hart7: info coincide con el escenario
+> info
+> sim espera
+? equipo en la direccion 0 \(HART 7\)
+? fabricante: Rosemount \(0x26\)  tipo 0x2606  ID 123456
+? TAG: 'PT-101'  TAG largo: 'PT-101 CALDERA 2 VAPOR'
+? descriptor: 'PRESION VAPOR'  fecha: 23/11/2026
+? mensaje: 'CALDERA 2 LINEA PRINCIPAL'
+? rango: 0\.000 \.\. 1000\.000 kPa  amortiguamiento: 0\.40 s  funcion: lineal
+? proteccion contra escritura: no protegido
+? sensor: serie 4660  limites -100 \.\. 2000 kPa
+? preambulos que pide: 5
+
+== banco_hart7: pv coincide con los mA del lazo (+-0.05 mA) y con el %
+> pv
+> sim espera
+? PV=500\.000 kPa  I=12\.000 mA  %=50\.00
+?num dif ([-+0-9.]+) mA -0.05 0.05
+> sim medir
+?num patron: I=([-0-9.]+) mA 11.95 12.05
+> sim pv 1 812.5
+> sim tiempo paso 300
+> pv
+> sim espera
+? PV=812\.500 kPa  I=17\.000 mA  %=81\.25
+?num dif ([-+0-9.]+) mA -0.05 0.05
+
+== banco_hart7: status (cmd 48) y raw solo de lectura
+> status
+> sim espera
+? estado adicional \(cmd 48, 9 bytes\): 00 00 00 00 00 00 00 00 00
+> raw 0 3
+> sim espera
+? raw dir 0 cmd 3 -> rc 0 \(OK\)
+> raw 0 50
+> sim espera
+? raw dir 0 cmd 50 -> rc 64 \(comando no implementado\)
+> raw 0 18 41 42
+? el cmd 18 es de ESCRITURA
+> raw 0 40 41800000
+? el cmd 40 es de ESCRITURA
+> raw 0 39
+? el cmd 39 no es una lectura conocida: se trata como escritura
+> raw 0 200
+? el cmd 200 es de ESCRITURA
+> sim equipos
+? peticiones 1[0-9] respuestas 1[0-9]
+! peticiones .* respuestas .*  .*escrit
+
+== banco_hart7: 1000 transacciones seguidas sin fallas
+> sim bus reset
+> bench 1000
+> sim espera
+? bench: 1000 transacciones: 1000 OK \(1000 a la primera = 100\.00 %
+? fallas: sin respuesta 0, tramas malas 0, error de com\. 0, ocupado 0
+> sim bus
+? lazo HART: [0-9]+ tramas, 0 choques
+
+== errores: sin respuesta
+> sim hart 1 sin_respuesta on
+> pv
+> sim espera
+? dir 0 cmd 3: sin respuesta \(3 intentos\)
+> sim hart 1 sin_respuesta off
+
+== errores: checksum malo (1 vez se recupera con el reintento; 3 veces da mensaje claro)
+> sim hart 1 checksum 1
+> pv
+> sim espera
+? PV=812\.500 kPa
+> sim hart 1 checksum 3
+> pv
+> sim espera
+? dir 0 cmd 3: respuesta con errores \(checksum/paridad\) \(3 intentos\): revisa ruido, amplitud y la resistencia
+> stats
+?num tramas malas ([0-9]+) 4 4
+
+== errores: equipo ocupado (codigo 32)
+> sim hart 1 ocupado 2
+> pv
+> sim espera
+? PV=812\.500 kPa
+> sim hart 1 ocupado 3
+> pv
+> sim espera
+? dir 0 cmd 3: el equipo esta ocupado \(3 intentos\): intenta de nuevo en unos segundos
+
+== errores: respuesta lenta dentro del STO funciona; fuera del timeout, sin respuesta
+> sim hart 1 lento 200
+> pv
+> sim espera
+? PV=812\.500 kPa
+> sim hart 1 lento 600
+> pv
+> sim espera
+? sin respuesta \(3 intentos\)
+> sim hart 1 lento 20
+
+== stop cancela una operacion larga
+> bench 500
+> sim tiempo paso 3000
+> stop
+? operacion cancelada
+> stats
+? maestro secundario
+
+== multidrop: scan 15 encuentra los 3 equipos
+> sim escenario multidrop
+> power on
+> sim tiempo paso 500
+> scan 15
+> sim espera
+? dir 1: .* TAG 'PT-301'
+? dir 2: .* TAG 'TT-302'
+? dir 3: .* TAG 'LT-303'
+? scan: 3 equipo\(s\) en 0\.\.15
+! dir 0:
+> info 2
+> sim espera
+? TAG: 'TT-302'
+? rango: 0\.000 \.\. 150\.000 degC
+> pv 3
+> sim espera
+? dir 3 'LT-303': PV=72\.000 %  I=4\.000 mA  %=72\.00
+? multidrop: es la suma de todos los equipos
+> sim medir
+?num patron: I=([-0-9.]+) mA 11.9 12.1
+
+== burst: el maestro habla en su turno y no se encima con el equipo
+> sim escenario burst
+> power on
+> sim tiempo paso 500
+> sim bus reset
+> scan
+> sim espera
+? dir 0: .* TAG 'PT-410'
+> pv
+> sim espera
+? dir 0 'PT-410': PV=
+> bench 100
+> sim espera
+? bench: 100 transacciones: 100 OK \(100 a la primera
+> stats
+?num burst ([0-9]+)\) 100 100000
+> sim bus
+? 0 choques
+
+== lazo_vivo: el modo escucha muestra las tramas del DCS y no transmite
+> sim escenario lazo_vivo
+> sniff on
+? modo escucha ACTIVADO
+> sim tiempo paso 3000
+? \[sniff\] .* STX\(maestro->equipo\) .* M1 cmd=3
+? \[sniff\] .* ACK\(equipo->maestro\) .* M1 cmd=3
+! M2
+> scan
+? modo escucha activo: la placa no transmite
+> sim tiempo paso 2000
+! M2
+> sniff off
+? modo escucha desactivado
+
+== lazo_vivo: leemos sin encimarnos nunca con el DCS (maestro primario cada segundo)
+> sim bus reset
+> scan
+> sim espera
+? dir 0: .* TAG 'FT-205'
+> pv
+> sim espera
+? dir 0 'FT-205': PV=
+? no aplica \(en modo LAZO la corriente no pasa por el shunt\)
+> bench 200
+> sim espera
+? bench: 200 transacciones: 200 OK \(200 a la primera
+> sim dcs
+? fallas 0, reintentos 0
+?num transacciones ([0-9]+) 100 1000
+> sim bus
+? 0 choques
+
+== banco_hart5_temp: transmisor de temperatura HART 5
+> sim escenario banco_hart5_temp
+> power on
+> sim tiempo paso 500
+> scan
+> sim espera
+? dir 0: Rosemount \(0x26\) tipo 0x0C ID 0A0000 HART 5  TAG 'TT-120'
+> info
+> sim espera
+? equipo en la direccion 0 \(HART 5\)
+! TAG largo
+! contador de cambios
+? rango: 0\.000 \.\. 200\.000 degC  amortiguamiento: 2\.00 s
+> pv
+> sim espera
+? PV=85\.300 degC  I=10\.824 mA  %=42\.65
+
+== protegido: info muestra la proteccion contra escritura
+> sim escenario protegido
+> power on
+> sim tiempo paso 500
+> scan 2
+> sim espera
+? scan: 2 equipo\(s\)
+> info 1
+> sim espera
+? proteccion contra escritura: protegido contra escritura

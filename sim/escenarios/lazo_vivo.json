@@ -1,10 +1,22 @@
 {
   "nombre": "lazo_vivo",
-  "descripcion": "modo LAZO en paralelo con un lazo del DCS (24 V + 250 ohm, transmisor a 12 mA). ARMAR 24V en ON a proposito: el enclavamiento por software debe negarse solo",
+  "descripcion": "modo LAZO en paralelo con un lazo del DCS (24 V + 250 ohm) con su transmisor HART 7 a 12 mA; el DCS es maestro primario y lo lee cada segundo. ARMAR 24V en ON a proposito: el enclavamiento por software debe negarse solo",
   "carga": "lazo_vivo",
   "tx_ma": 12.0,
   "dcs_v": 24.0,
   "dcs_ohm": 250.0,
   "jp1": true, "jp2": false,
-  "dip_armar": true, "dip_escritura": false
+  "dip_armar": true, "dip_escritura": false,
+  "equipos": [
+    {
+      "tag": "FT-205", "descriptor": "FLUJO AGUA ALIM", "mensaje": "LINEA 4 BOMBA B",
+      "tag_largo": "FT-205 AGUA DE ALIMENTACION",
+      "poll": 0, "hart": 7, "fabricante": 38, "tipo": 6, "id": 2101765, "preambulos": 5,
+      "pv": 50.0, "unidades": 57, "lrv": 0.0, "urv": 100.0, "amortiguamiento": 1.0,
+      "sv": 35.4, "unidades_sv": 32,
+      "dac_a": 1.0005, "dac_b": 0.005, "demora_ms": 25,
+      "pv_ruido": 0.05
+    }
+  ],
+  "dcs": { "periodo_ms": 1000, "cmd": 3, "poll": 0 }
 }

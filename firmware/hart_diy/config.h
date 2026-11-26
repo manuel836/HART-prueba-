@@ -52,6 +52,16 @@
 #define HART_RESPONSE_TIMEOUT_MS 400  // STO = 256 ms + margen
 #define HART_RETRIES          2
 #define HART_IDLE_BEFORE_TX_MS 20     // escuchar el lazo libre antes de transmitir
+// Tiempos de enlace (1 carácter = 11 bits a 1200 bps = 9.17 ms). Turno entre maestros:
+//   RT2 = 8 caracteres: tras una respuesta al OTRO maestro (o un burst con nuestro bit)
+//         tenemos el turno dentro de RT2; tras una respuesta a NOSOTROS dejamos pasar RT2.
+//   RT1 = 33 (primario) / 41 (secundario) caracteres de silencio para hablar sin turno:
+//         el primario siempre gana porque su RT1 es más corto.
+#define HART_RT2_MS           74      // 73.3 ms
+#define HART_RT1_PRIMARY_MS   303     // 302.5 ms
+#define HART_RT1_SECONDARY_MS 376     // 375.8 ms
+#define HART_TOKEN_MARGIN_MS  10      // margen sobre RT2 (cubre la detección de portadora)
+#define HART_MAX_DEVICES      16      // equipos que recuerda la caché (multidrop)
 
 // ---------------------------------------------------------- SEGURIDAD
 // 1 = el código de escritura se compila, pero CADA escritura sigue pasando por los

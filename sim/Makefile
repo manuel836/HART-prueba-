@@ -5,8 +5,8 @@ CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter
 FW = ../firmware/hart_diy
 CORE_SRC = $(wildcard $(FW)/src/hart/*.cpp)
 APP_SRC = $(wildcard $(FW)/src/app/*.cpp)
-SIM_SRC = placa_virtual.cpp modelo_placa.cpp kv_archivo.cpp json_mini.cpp
-HDRS = $(wildcard *.h $(FW)/src/hart/*.h $(FW)/src/app/*.h $(FW)/src/hal/*.h) $(FW)/config.h
+SIM_SRC = placa_virtual.cpp modelo_placa.cpp kv_archivo.cpp json_mini.cpp canal_hart.cpp
+HDRS = $(wildcard *.h devices/*.h $(FW)/src/hart/*.h $(FW)/src/app/*.h $(FW)/src/hal/*.h) $(FW)/config.h
 GUIONES = $(sort $(wildcard pruebas/*.txt))
 
 all: placa_virtual

@@ -250,9 +250,9 @@ static void test_transaction() {
   std::printf("    cmd12: mensaje='%s'\n", c12.message);
   // 3) Dirección equivocada: no debe haber respuesta
   CHECK(!m.transact(Address::polling(5, m.primary), CMD_READ_PV, r));
-  // 4) Comando no implementado -> código 64
-  CHECK(m.transact(la, 48, r) && r.response_code() == 64);
-  std::printf("    cmd48 en equipo simulado: '%s'\n", response_code_text(r.response_code()));
+  // 4) Comando no implementado -> código 64 (el 48 ya lo implementa el equipo simulado; el 50 no)
+  CHECK(m.transact(la, 50, r) && r.response_code() == 64);
+  std::printf("    cmd50 en equipo simulado: '%s'\n", response_code_text(r.response_code()));
 }
 
 // ------------------------------------------------------------ escritura HART
