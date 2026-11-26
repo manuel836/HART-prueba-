@@ -78,6 +78,13 @@
 ? el cmd 39 no es una lectura conocida: se trata como escritura
 > raw 0 200
 ? el cmd 200 es de ESCRITURA
+# 31 = comando extendido de HART 7 (puede llevar una escritura); 254/255 reservados
+> raw 0 31 0102
+? el cmd 31 no es una lectura conocida: se trata como escritura
+> raw 0 254
+? el cmd 254 no es una lectura conocida: se trata como escritura
+> raw 0 255
+? el cmd 255 no es una lectura conocida: se trata como escritura
 > sim equipos
 ? peticiones 1[0-9] respuestas 1[0-9]
 ! peticiones .* respuestas .*  .*escrit

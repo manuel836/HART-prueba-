@@ -4,20 +4,6 @@
 
 namespace app {
 
-bool is_known_read_command(uint8_t c) {
-  switch (c) {
-    // universales: identificación, variables, TAG/descriptor, rango, mensaje, TAG largo
-    case 0: case 1: case 2: case 3: case 7: case 8: case 9: case 11: case 12: case 13:
-    case 14: case 15: case 16: case 20: case 21:
-    // práctica común: variables del equipo, estado adicional, asignaciones, canales, bloqueo,
-    // estadísticas y configuración de burst (solo lectura)
-    case 33: case 48: case 50: case 54: case 57: case 60: case 62: case 63: case 70: case 74:
-    case 76: case 80: case 81: case 84: case 86: case 94: case 95: case 105: case 115:
-      return !hart::is_write_command(c);
-  }
-  return false;
-}
-
 const char* master_result_text(HartMaster::Result r) {
   switch (r) {
     case HartMaster::Result::NONE: return "sin resultado";
@@ -32,7 +18,7 @@ const char* master_result_text(HartMaster::Result r) {
 }
 
 bool HartMaster::request(const hart::Address& a, uint8_t cmd, const uint8_t* data, uint8_t n) {
-  if (busy() || listen_only_ || !is_known_read_command(cmd) || n > sizeof data_ || (n && !data)) {
+  if (busy() || listen_only_ || !hart::is_read_command(cmd) || n > sizeof data_ || (n && !data)) {
     stats_.refused++;
     return false;
   }

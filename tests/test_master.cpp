@@ -122,11 +122,11 @@ static Bytes ack_frame(const hart::Address& a, uint8_t cmd, uint8_t rc = 0) {
 // ------------------------------------------------------------------ pruebas
 static void test_read_whitelist() {
   SECTION("Solo lecturas conocidas (CLAUDE.md 2.1)");
-  CHECK(app::is_known_read_command(0) && app::is_known_read_command(3) && app::is_known_read_command(48));
-  CHECK(app::is_known_read_command(13) && app::is_known_read_command(20) && app::is_known_read_command(50));
-  CHECK(!app::is_known_read_command(6) && !app::is_known_read_command(18) && !app::is_known_read_command(40));
-  CHECK(!app::is_known_read_command(39) && !app::is_known_read_command(71) && !app::is_known_read_command(109));
-  CHECK(!app::is_known_read_command(130) && !app::is_known_read_command(254) && !app::is_known_read_command(255));
+  CHECK(hart::is_read_command(0) && hart::is_read_command(3) && hart::is_read_command(48));
+  CHECK(hart::is_read_command(13) && hart::is_read_command(20) && hart::is_read_command(50));
+  CHECK(!hart::is_read_command(6) && !hart::is_read_command(18) && !hart::is_read_command(40));
+  CHECK(!hart::is_read_command(39) && !hart::is_read_command(71) && !hart::is_read_command(109));
+  CHECK(!hart::is_read_command(130) && !hart::is_read_command(254) && !hart::is_read_command(255));
   Rig r;
   CHECK(!r.m.request(hart::Address::polling(0, false), 18));   // escritura
   CHECK(!r.m.request(hart::Address::polling(0, false), 39));   // no es lectura conocida

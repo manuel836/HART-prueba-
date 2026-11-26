@@ -12,7 +12,7 @@
 //   * Descarta el eco de su propia trama (el ADC también nos oye transmitir).
 //   * Modo escucha: request() se niega; solo se reportan las tramas (CLAUDE.md §2.7).
 //   * SOLO LECTURAS: request() rechaza cualquier comando que no sea una lectura conocida
-//     (CLAUDE.md §2.1). Las escrituras tendrán su propio camino en S5, a través de
+//     (hart::is_read_command(), CLAUDE.md §2.1). Las escrituras tendrán su propio camino en S5, a través de
 //     hart::WriteSession.
 #pragma once
 #include "../../config.h"
@@ -20,9 +20,6 @@
 #include "../hart/hart.h"
 
 namespace app {
-
-// Lecturas conocidas (universales y de práctica común). Todo lo demás se trata como escritura.
-bool is_known_read_command(uint8_t cmd);
 
 class HartMaster {
 public:
