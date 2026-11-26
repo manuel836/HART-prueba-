@@ -15,14 +15,21 @@ import hart_dsp as H
 ADC_MV_PER_COUNT = 3300/4095   # aprox. atenuación 12 dB del ESP32
 
 def load(path):
-    fs = None; vals = []
+    fs = None; vals = []; ignored = 0
     with open(path, 'r', errors='ignore') as f:
         for line in f:
             if line.startswith('#'):
                 m = re.search(r'fs=([0-9.]+)', line)
                 if m: fs = float(m.group(1))
                 continue
-            vals += [int(v) for v in re.findall(r'-?\d+', line)]
+            # Solo cuentas: una línea con texto es un mensaje del firmware que se coló entre
+            # las muestras (p. ej. "[hart] ..."); sus números NO son muestras del ADC.
+            if not re.fullmatch(r'[\d,\s]*', line):
+                ignored += 1
+                continue
+            vals += [int(v) for v in re.findall(r'\d+', line)]
+    if ignored:
+        print(f"(se ignoraron {ignored} lineas con texto: mensajes intercalados en la captura)")
     return np.array(vals, dtype=float), fs
 
 def main():
