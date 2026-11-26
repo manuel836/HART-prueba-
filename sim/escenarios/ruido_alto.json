@@ -1,0 +1,21 @@
+{
+  "nombre": "ruido_alto",
+  "descripcion": "canal HART analogico con ruido: banco en ALIMENTAR con un transmisor HART 7 debil (150 mVpp en el lazo) y 1 % lento en frecuencia, hum de 60 Hz de 0.5 Vpp, 3 mVrms de ruido, 10 cuentas de ruido en el ADC y su reloj 1.5 % rapido (el caso 'combinado' de las pruebas del nucleo)",
+  "carga": "tx2",
+  "tx_vmin": 10.5,
+  "jp1": true, "jp2": false,
+  "dip_armar": true, "dip_escritura": false,
+  "equipos": [
+    {
+      "tag": "PT-101", "descriptor": "PRESION VAPOR", "mensaje": "CALDERA 2 LINEA PRINCIPAL",
+      "poll": 0, "hart": 7, "fabricante": 38, "tipo": 6, "id": 1193046,
+      "pv": 500.0, "unidades": 12, "lrv": 0.0, "urv": 1000.0,
+      "dac_a": 1.0005, "dac_b": 0.005
+    }
+  ],
+  "analogico": {
+    "senal_mvpp": 150, "tono_err": -0.01,
+    "hum_vpp": 0.5, "hum_hz": 60, "ruido_mvrms": 3,
+    "adc_ruido": 10, "fs_err": 0.015, "semilla": 23
+  }
+}

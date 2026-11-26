@@ -54,6 +54,7 @@ void HartService::register_commands(Cli& cli) {
 bool HartService::can_start_() {
   if (op_ != Op::NONE) { con_.write("[hart] hay una operacion en curso (stop para cancelarla)\n"); return false; }
   if (m_.listen_only()) { con_.write("[hart] modo escucha activo: la placa no transmite (sniff off para salir)\n"); return false; }
+  if (m_.busy()) { con_.write("[hart] el maestro esta ocupado con una prueba del modem (selftest)\n"); return false; }
   return true;
 }
 
@@ -85,8 +86,8 @@ bool HartService::start_pv(uint8_t poll) { return can_start_() && begin_(Op::PV,
 bool HartService::start_status(uint8_t poll) { return can_start_() && begin_(Op::STATUS, poll); }
 
 bool HartService::start_raw(uint8_t poll, uint8_t cmd, const uint8_t* data, uint8_t n) {
-  if (!is_known_read_command(cmd)) {
-    if (hart::is_write_command(cmd))
+  if (!hart::is_read_command(cmd)) {
+    if (hart::is_known_write_command(cmd) || (cmd >= 128 && cmd <= 253))
       con_.printf("[hart] el cmd %u es de ESCRITURA (%s): raw solo manda lecturas. Las escrituras llegan "
                   "en la fase S5, con sus candados\n", cmd, text_or(hart::write_command_name(cmd), "especifico"));
     else

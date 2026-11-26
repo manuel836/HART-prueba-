@@ -5,7 +5,8 @@
 // S1: meas, power on|off, cal ma|v (2 puntos), DIP ESCRITURA con antirrebote,
 //     LoopPower::poll() cada 100 ms y apagado automático tras LOOP_AUTO_OFF_MIN sin uso.
 // S2: attach_hart() conecta el maestro HART (scan, info, pv, status, raw, bench, sniff,
-//     stats, stop). El LED de la DevKit sigue a la portadora.
+//     stats, stop) y attach_modem() las pruebas del módem (fs, level, cap, tone,
+//     selftest). El LED de la DevKit sigue a la portadora.
 #pragma once
 #include "../../config.h"
 #include "../hal/board_io.h"
@@ -20,6 +21,7 @@
 #include "write_switch.h"
 #include "hart_master.h"
 #include "hart_service.h"
+#include "modem_tools.h"
 
 namespace app {
 
@@ -43,6 +45,8 @@ public:
   void begin();                    // llamar PRIMERO: K1 abierto, carga la calibración
   // Conecta el maestro HART (antes o después de begin()). El dueño de los objetos es quien llama.
   void attach_hart(HartMaster& master, HartService& service);
+  // Pruebas del módem (fs, level, cap, tone, selftest); requiere attach_hart() antes.
+  void attach_modem(ModemTools& tools);
   void tick();                     // llamar seguido (cada 1–5 ms)
 
   Cli& cli() { return cli_; }
@@ -91,7 +95,8 @@ private:
   CalRun cal_;
   HartMaster* hart_master_ = nullptr;
   HartService* hart_svc_ = nullptr;
-  bool hart_cmds_ = false;
+  ModemTools* modem_ = nullptr;
+  bool hart_cmds_ = false, modem_cmds_ = false;
   uint32_t t_poll_ = 0, t_activity_ = 0;
   bool begun_ = false;
 };

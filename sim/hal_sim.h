@@ -27,9 +27,12 @@ private:
 // Consola: escribe a stdout (si eco) y guarda todo en captura (para los guiones).
 struct ConsolaSim : hal::Console {
   bool eco = true;
-  std::string captura;
+  std::string captura;       // salida desde el último comando (guiones)
+  std::string historial;     // toda la salida reciente (para 'sim captura')
   void write(const char* s) override {
     captura += s;
+    historial += s;
+    if (historial.size() > 8u * 1024u * 1024u) historial.erase(0, historial.size() - 4u * 1024u * 1024u);
     if (eco) { std::fputs(s, stdout); std::fflush(stdout); }
   }
   int read_char() override { return -1; }   // las líneas las entrega la placa virtual

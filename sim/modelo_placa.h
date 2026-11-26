@@ -20,7 +20,7 @@
 
 namespace sim {
 
-enum class Carga : uint8_t { NADA, TX2, TX4, LAZO_VIVO };
+enum class Carga : uint8_t { NADA, TX2, TX4, LAZO_VIVO, RESISTENCIA };
 enum class Falla : uint8_t { NINGUNA, CORTO, ABIERTO, EXTERNO, ADS, ALREVES };
 
 struct ErroresPlaca {          // la placa "real" no es igual a los valores nominales del firmware
@@ -44,6 +44,7 @@ struct EstadoPlaca {
   double tx_vmin = 10.5;       // voltaje mínimo de arranque del transmisor de 2 hilos
   double tx4_vmax = 20.0;      // voltaje máximo de la salida activa de 4 hilos (en vacío)
   double dcs_v = 24.0, dcs_ohm = 250.0;   // lazo vivo: fuente y resistencia del DCS
+  double r_ohm = 250.0;        // carga RESISTENCIA: resistor solo entre LAZO+ y LAZO−
   Falla falla = Falla::NINGUNA;
   double falla_v = 24.0;       // voltaje de la falla "externo"
   ErroresPlaca err;

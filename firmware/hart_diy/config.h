@@ -67,6 +67,6 @@
 // 1 = el código de escritura se compila, pero CADA escritura sigue pasando por los
 // candados de src/hart/hart_write_guard.h: interruptor físico ESCRITURA, equipo
 // identificado y sin protección, "lazo en manual" en modo LAZO, modo experto para
-// cmd 6/42/específicos y confirmación en 2 pasos. 0 = firmware de solo lectura.
+// cmd 6/42/específicos/desconocidos y confirmación en 2 pasos. 0 = firmware de solo lectura.
 #define HART_ALLOW_WRITES     1
 #define HART_FIXED_CURRENT_IDLE_MS 300000   // salir solo de corriente fija (cmd 40) tras 5 min sin uso

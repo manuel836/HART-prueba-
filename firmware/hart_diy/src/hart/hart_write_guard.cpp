@@ -20,7 +20,7 @@ const char* guard_text(GuardResult r) {
     case GuardResult::NOT_IDENTIFIED:     return "primero identifica el equipo (lee cmd 0 y cmd 15)";
     case GuardResult::WRITE_PROTECTED:    return "el equipo esta protegido contra escritura (puente/interruptor del transmisor)";
     case GuardResult::NEEDS_LOOP_ACK:     return "lazo vivo: confirma que el lazo esta en manual / bypass autorizado";
-    case GuardResult::NEEDS_EXPERT:       return "comando de alto riesgo: activa el modo experto";
+    case GuardResult::NEEDS_EXPERT:       return "comando de alto riesgo o desconocido: activa el modo experto";
     case GuardResult::SECONDARY_NO_CMD38: return "el cmd 38 solo lo debe mandar un maestro primario";
     case GuardResult::BAD_ARGUMENT:       return "datos invalidos para este comando";
     case GuardResult::NO_PENDING:         return "no hay escritura pendiente de confirmar";
@@ -38,7 +38,10 @@ GuardResult check_write(const WriteRequest& q, const GuardContext& c) {
   if (!c.identified) return GuardResult::NOT_IDENTIFIED;
   if (c.write_protect == 1) return GuardResult::WRITE_PROTECTED;
   if (q.cmd == CMD_RESET_CONFIG_FLAG && !c.primary_master) return GuardResult::SECONDARY_NO_CMD38;
-  if ((q.cmd == CMD_WRITE_POLLING_ADDRESS || q.cmd == CMD_DEVICE_RESET || q.cmd >= 128) && !c.expert)
+  // Alto riesgo: 6, 42 y toda escritura que no sabemos armar (específicos 128..253,
+  // reservados y cualquier comando desconocido de 0..127)
+  if ((q.cmd == CMD_WRITE_POLLING_ADDRESS || q.cmd == CMD_DEVICE_RESET || !is_known_write_command(q.cmd)) &&
+      !c.expert)
     return GuardResult::NEEDS_EXPERT;
   int el = expected_request_len(q.cmd, c.hart_rev);
   if (el >= 0 && q.len != el) return GuardResult::BAD_ARGUMENT;

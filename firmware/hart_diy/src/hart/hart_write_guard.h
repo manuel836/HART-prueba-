@@ -7,7 +7,9 @@
 //      contra escritura (cmd 15, byte 15).
 //   4. En modo LAZO (lazo vivo de planta) los comandos que cambian la medición o la
 //      corriente exigen que el usuario confirme "lazo en manual / bypass" (loop_ack).
-//   5. Comandos de alto riesgo (6, 42 y específicos 128..253) exigen modo experto.
+//   5. Comandos de alto riesgo exigen modo experto: 6, 42 y toda escritura que no está
+//      en is_known_write_command() (específicos 128..253, 254/255 y cualquier comando
+//      desconocido: lo que no es lectura conocida se trata como escritura, §2.1).
 //   6. El cmd 38 solo lo manda un maestro primario (regla HART).
 //   7. Confirmación en 2 pasos (WriteSession): prepare() muestra qué se va a escribir
 //      y devuelve un token; commit() con el mismo token, mismo equipo y en < 30 s.

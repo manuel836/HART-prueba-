@@ -14,6 +14,7 @@
 #pragma once
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 #include "../firmware/hart_diy/src/hal/hart_phy.h"
@@ -46,6 +47,9 @@ public:
   void reiniciar_estadisticas() { colisiones = 0; tramas = 0; }
 
   uint32_t colisiones = 0, tramas = 0;
+  // Avisos para el modo analógico: alguien empezó (o cortó) una transmisión
+  std::function<void(int quien, const uint8_t* b, size_t n)> al_transmitir;
+  std::function<void(int quien)> al_cortar;
 
 private:
   struct Tx {
@@ -60,8 +64,14 @@ private:
   uint64_t ahora_ = 0;
 };
 
+// Interfaz común de las PHY de la placa virtual.
+struct PhySim : hal::HartPhy {
+  virtual void reiniciar() = 0;                 // reinicio del ESP32: TX_EN abajo, colas vacías
+  virtual void avanzar(uint64_t hasta_us) { (void)hasta_us; }   // modo analógico: sintetiza el lazo
+};
+
 // Nuestro módem en modo bytes: implementa la misma interfaz que el ESP32.
-class PhyBytes : public hal::HartPhy, public BusHart::Oyente {
+class PhyBytes : public PhySim, public BusHart::Oyente {
 public:
   explicit PhyBytes(BusHart& bus) : bus_(bus) { id_ = bus.unir(this); }
   bool send(const uint8_t* frame, size_t n) override;
@@ -71,10 +81,12 @@ public:
   bool carrier() override { return bus_.portadora(); }
   float carrier_amplitude() override { return bus_.portadora() ? 400.0f : 0.0f; }   // nominal
   float adc_rate_hz() override { return 38400.0f; }
-  bool start_capture(size_t) override { return false; }                         // modo analógico (S2b)
+  bool start_capture(size_t) override { return false; }        // solo en modo analógico
   size_t read_capture(uint16_t*, size_t) override { return 0; }
+  bool capturing() override { return false; }
+  bool start_tone(uint16_t, uint32_t) override { return false; }  // solo en modo analógico
   void byte(uint8_t v, uint8_t fl) override { rx_.push_back({v, fl}); }
-  void reiniciar() { abort_tx(); rx_.clear(); }   // reinicio del ESP32: TX_EN abajo, cola vacía
+  void reiniciar() override { abort_tx(); rx_.clear(); }
   uint32_t tramas_tx = 0;
 
 private:
@@ -128,6 +140,7 @@ public:
   uint8_t cmd = 3, poll = 0;
   bool activo = true;
   uint32_t transacciones = 0, ok = 0, fallas = 0, reintentos = 0;
+  int id() const { return id_; }
 
 private:
   enum class St : uint8_t { ESPERA, ACCESO, ENVIANDO, RESPUESTA };

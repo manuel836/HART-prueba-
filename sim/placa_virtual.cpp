@@ -32,7 +32,9 @@
 #include <vector>
 #include "../firmware/hart_diy/src/app/app.h"
 #include "../firmware/hart_diy/src/app/cli.h"
+#include <filesystem>
 #include "canal_hart.h"
+#include "phy_analogica.h"
 #include "hal_sim.h"
 #include "json_mini.h"
 #include "modelo_placa.h"
@@ -49,11 +51,12 @@ static bool on_off(const char* s, bool& out) {
 struct Firmware {
   Firmware(hal::BoardIO& io, hal::MeasIO& ads, hal::Clock& reloj, hal::KvStore& kv, hal::Console& con,
            hal::HartPhy& phy)
-      : app(io, ads, reloj, kv, con), master(phy), svc(master, cache, con) {}
+      : app(io, ads, reloj, kv, con), master(phy), svc(master, cache, con), modem(master, phy, con) {}
   app::App app;
   app::HartMaster master;
   app::DeviceCache cache;
   app::HartService svc;
+  app::ModemTools modem;
 };
 
 static void copiar(char* dst, size_t n, const std::string& s) {
@@ -78,7 +81,9 @@ public:
     else if (c == "tx2") e.carga = Carga::TX2;
     else if (c == "tx4") e.carga = Carga::TX4;
     else if (c == "lazo_vivo") e.carga = Carga::LAZO_VIVO;
-    else { err = ruta + ": carga desconocida '" + c + "' (nada|tx2|tx4|lazo_vivo)"; return false; }
+    else if (c == "resistencia") e.carga = Carga::RESISTENCIA;
+    else { err = ruta + ": carga desconocida '" + c + "' (nada|tx2|tx4|lazo_vivo|resistencia)"; return false; }
+    e.r_ohm = j.num("resistencia_ohm", e.r_ohm);
     e.tx_ma = j.num("tx_ma", e.tx_ma);
     e.tx_vmin = j.num("tx_vmin", e.tx_vmin);
     e.tx4_vmax = j.num("tx4_vmax", e.tx4_vmax);
@@ -102,8 +107,28 @@ public:
     fw_.reset();
     dcs_.reset();
     equipos_.clear();
+    ana_ = nullptr;
+    phy_.reset();
     bus_.reset(new BusHart());
-    phy_.reset(new PhyBytes(*bus_));
+    bool analogico = false;
+    for (const auto& kv : j.valores()) if (kv.first.rfind("analogico.", 0) == 0) analogico = true;
+    if (analogico) {
+      ConfigAnalogica ca;
+      ca.senal_mvpp = j.num("analogico.senal_mvpp", ca.senal_mvpp);
+      ca.amplitud_ma = j.num("analogico.amplitud_ma", ca.amplitud_ma);
+      ca.dcs_mvpp = j.num("analogico.dcs_mvpp", ca.dcs_mvpp);
+      ca.tono_err = j.num("analogico.tono_err", ca.tono_err);
+      ca.hum_vpp = j.num("analogico.hum_vpp", ca.hum_vpp);
+      ca.hum_hz = j.num("analogico.hum_hz", ca.hum_hz);
+      ca.ruido_vrms = j.num("analogico.ruido_mvrms", 0) / 1000.0;
+      ca.adc_ruido = j.num("analogico.adc_ruido", ca.adc_ruido);
+      ca.fs_err = j.num("analogico.fs_err", ca.fs_err);
+      ca.semilla = (uint64_t)j.num("analogico.semilla", 1);
+      ana_ = new PhyAnalogica(*bus_, ca);
+      phy_.reset(ana_);
+    } else {
+      phy_.reset(new PhyBytes(*bus_));
+    }
     int ne = (int)j.num("equipos.#", 0);
     for (int i = 0; i < ne; i++) {
       std::string p = "equipos." + std::to_string(i) + ".";
@@ -149,12 +174,14 @@ public:
       dcs_->periodo_ms = (uint32_t)j.num("dcs.periodo_ms", 1000);
       dcs_->cmd = (uint8_t)j.num("dcs.cmd", 3);
       dcs_->poll = (uint8_t)j.num("dcs.poll", 0);
+      if (ana_) ana_->fijar_dcs(dcs_->id());
     }
 
     e_ = e;
     ads_.sembrar((uint32_t)j.num("semilla", 12345));
     escenario_ = j.texto("nombre", nombre);
-    con.printf("[sim] escenario %s: %s\n", escenario_.c_str(), j.texto("descripcion", "").c_str());
+    con.printf("[sim] escenario %s%s: %s\n", escenario_.c_str(), ana_ ? " (canal HART ANALOGICO)" : "",
+               j.texto("descripcion", "").c_str());
     reiniciar();
     avanzar(500);   // arranque: el promedio de la medición se llena
     return true;
@@ -167,6 +194,7 @@ public:
     if (phy_) phy_->reiniciar();
     fw_.reset(new Firmware(io_, ads_, reloj_, kv_, con, *phy_));
     fw_->app.attach_hart(fw_->master, fw_->svc);
+    fw_->app.attach_modem(fw_->modem);
     fw_->app.begin();
     fw_->app.cli().add("sim", "sim ...", "comandos de la placa virtual (sim help)", cmd_sim_, this);
   }
@@ -175,6 +203,7 @@ public:
     for (uint32_t k = 0; k < ms; k++) {
       reloj_.t++;
       uint64_t us = (uint64_t)reloj_.t * 1000ull;
+      phy_->avanzar(us);          // modo analógico: el lazo hasta este instante
       actualizar_equipos_();
       bus_->avanzar(us);
       for (auto& eq : equipos_) eq->tick(us);
@@ -210,12 +239,23 @@ private:
 
   // La corriente del lazo la ponen los equipos; un equipo sin alimentación no contesta.
   void actualizar_equipos_() {
-    if (equipos_.empty()) return;
-    double i = 0;
-    for (auto& eq : equipos_) i += eq->dev.actual_ma();
-    e_.tx_ma = i;
-    bool alimentado = resolver(e_).i_carga_ma > 1.0;
+    if (equipos_.empty() && !ana_) return;
+    if (!equipos_.empty()) {
+      double i = 0;
+      for (auto& eq : equipos_) i += eq->dev.actual_ma();
+      e_.tx_ma = i;
+    }
+    Nodos n = resolver(e_);
+    bool alimentado = n.i_carga_ma > 1.0;
     for (auto& eq : equipos_) eq->alimentado = alimentado;
+    if (ana_) {   // impedancia vista por el transmisor y ganancia TXA->bornes (resultados.txt)
+      if (e_.falla == Falla::CORTO) ana_->fijar_lazo(1.0, 0.01);
+      else if (n.k1) ana_->fijar_lazo(290, 0.443);
+      else if (e_.carga == Carga::LAZO_VIVO) ana_->fijar_lazo(247, 0.348);
+      else if (e_.carga == Carga::TX4 && e_.jp2) ana_->fijar_lazo(247, 0.411);
+      else if (e_.carga == Carga::RESISTENCIA) ana_->fijar_lazo(e_.r_ohm * 0.988, 0.375);
+      else ana_->fijar_lazo(1e6, 0.9);   // bornes al aire: sin carga HART
+    }
   }
 
   EquipoBus* equipo_(const char* s) {
@@ -279,7 +319,10 @@ private:
         "  sim hart <equipo> lento <ms>    tiempo de respuesta del equipo (STO = 256 ms)\n"
         "  sim dcs [on|off]                maestro primario (DCS) del escenario: estadisticas\n"
         "  sim bus [reset]                 tramas y choques en el lazo\n"
-        "  sim espera [max_ms]             avanza el reloj hasta que termine la operacion HART\n"
+        "  sim espera [max_ms]             avanza el reloj hasta que termine la operacion HART o la prueba del modem\n"
+        "  sim analogico                   canal analogico: senal, ruido, hum, bytes demodulados\n"
+        "  sim ruido <mVrms> | sim hum <Vpp> [Hz] | sim senal <mVpp>   (modo analogico)\n"
+        "  sim captura <archivo>           guarda la ultima captura de 'cap' (#CAPTURE ... #END)\n"
         "  sim tiempo paso <ms>            avanza el reloj virtual\n"
         "  sim tiempo x1|x10|x<n>          velocidad del reloj en modo interactivo\n");
   }
@@ -389,8 +432,9 @@ private:
       uint32_t max = 3600000;
       if (argc >= 3 && app::parse_float(argv[2], f) && f > 0) max = (uint32_t)f;
       uint32_t t = 0;
-      while (fw_->svc.busy() && t < max) { avanzar(1); t++; }
-      con.printf("[sim] espera: %u ms%s\n", t, fw_->svc.busy() ? " (la operacion sigue en curso)" : "");
+      while ((fw_->svc.busy() || fw_->modem.busy()) && t < max) { avanzar(1); t++; }
+      con.printf("[sim] espera: %u ms%s\n", t,
+                 (fw_->svc.busy() || fw_->modem.busy()) ? " (la operacion sigue en curso)" : "");
       return;
     }
     if (app::str_eq(c, "tiempo") && argc >= 3) {
@@ -404,7 +448,33 @@ private:
         return;
       }
     }
-    if (app::str_eq(c, "ruido")) { con.write("[sim] disponible con el modo analogico (S2b)\n"); return; }
+    if (app::str_eq(c, "ruido") || app::str_eq(c, "hum") || app::str_eq(c, "senal") || app::str_eq(c, "analogico")) {
+      if (!ana_) { con.write("[sim] este escenario usa el canal en modo bytes (sin senal analogica)\n"); return; }
+      ConfigAnalogica& k = ana_->cfg;
+      if (app::str_eq(c, "ruido") && argc >= 3 && app::parse_float(argv[2], f) && f >= 0) k.ruido_vrms = f / 1000.0;
+      else if (app::str_eq(c, "hum") && argc >= 3 && app::parse_float(argv[2], f) && f >= 0) {
+        k.hum_vpp = f;
+        if (argc >= 4 && app::parse_float(argv[3], f) && f > 0) k.hum_hz = f;
+      } else if (app::str_eq(c, "senal") && argc >= 3 && app::parse_float(argv[2], f) && f >= 0) k.senal_mvpp = f;
+      else if (!app::str_eq(c, "analogico")) { con.write("uso: sim ruido <mVrms> | sim hum <Vpp> [Hz] | sim senal <mVpp>\n"); return; }
+      con.printf("[sim] canal analogico: senal de los equipos %.0f mVpp en el lazo, TX %.3f V/V, ruido %.1f mVrms, "
+                 "hum %.2f Vpp a %.0f Hz, ruido ADC %.0f cuentas, reloj ADC %+.2f %%; demodulados %u bytes (%u con error de paridad/marco, %u cortados al caer la portadora)\n",
+                 ana_->senal_equipos_vpp() * 1000.0, ana_->tx_ganancia(), k.ruido_vrms * 1000.0, k.hum_vpp, k.hum_hz,
+                 k.adc_ruido, k.fs_err * 100.0, ana_->bytes_rx, ana_->bytes_mal, ana_->bytes_cortados);
+      return;
+    }
+    if (app::str_eq(c, "captura") && argc >= 3) {
+      size_t a = con.historial.rfind("#CAPTURE");
+      size_t b = a == std::string::npos ? a : con.historial.find("#END", a);
+      if (a == std::string::npos || b == std::string::npos) { con.write("[sim] no hay una captura completa (usa 'cap 1' y espera)\n"); return; }
+      std::filesystem::path ruta(argv[2]);
+      if (ruta.has_parent_path()) std::filesystem::create_directories(ruta.parent_path());
+      std::ofstream fo(ruta);
+      fo << con.historial.substr(a, b + 4 - a) << "\n";
+      size_t lineas = (size_t)std::count(con.historial.begin() + (long)a, con.historial.begin() + (long)b, '\n');
+      con.printf("[sim] captura guardada en %s (%u lineas)\n", argv[2], (unsigned)lineas);
+      return;
+    }
     con.write("comando de simulacion no reconocido (escribe 'sim help')\n");
   }
 
@@ -415,7 +485,8 @@ private:
   PlacaIO io_;
   KvArchivo kv_;
   std::unique_ptr<BusHart> bus_{new BusHart()};
-  std::unique_ptr<PhyBytes> phy_{new PhyBytes(*bus_)};
+  std::unique_ptr<PhySim> phy_{new PhyBytes(*bus_)};
+  PhyAnalogica* ana_ = nullptr;   // = phy_ cuando el escenario es analógico
   std::vector<std::unique_ptr<EquipoBus>> equipos_;
   std::unique_ptr<MaestroDcs> dcs_;
   std::unique_ptr<Firmware> fw_;

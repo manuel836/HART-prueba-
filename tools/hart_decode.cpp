@@ -5,6 +5,8 @@
 //
 // Formato texto: enteros (cuentas ADC) separados por comas/espacios/saltos;
 // las líneas que empiezan con '#' se ignoran, salvo "#CAPTURE fs=<Hz>" que fija fs.
+// Una línea con cualquier otro carácter (un mensaje del firmware que se coló entre las
+// muestras, p. ej. "[hart] ...") también se ignora: sus números NO son muestras.
 // Formato --bin: uint16 little-endian crudo.
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +18,12 @@
 using namespace hart;
 
 struct Ctx { FrameParser p; Frame f; FskRx* rx; uint32_t n_cd = 0; double fs; };
+
+static bool only_samples(const char* s) {
+  for (; *s; s++)
+    if (!((*s >= '0' && *s <= '9') || *s == ',' || *s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')) return false;
+  return true;
+}
 
 int main(int argc, char** argv) {
   if (argc < 2) { std::fprintf(stderr, "uso: %s captura.txt [--fs Hz] [--cd-on c] [--cd-off c] [--bin]\n", argv[0]); return 2; }
@@ -29,6 +37,7 @@ int main(int argc, char** argv) {
   FILE* fp = std::fopen(argv[1], "rb");
   if (!fp) { std::perror(argv[1]); return 1; }
   std::vector<uint16_t> x;
+  unsigned ignored_lines = 0;
   if (bin) {
     uint16_t v; while (std::fread(&v, 2, 1, fp) == 1) x.push_back(v);
   } else {
@@ -39,6 +48,7 @@ int main(int argc, char** argv) {
         if (q) cfg.fs_in_hz = (float)std::atof(q + 3);
         continue;
       }
+      if (!only_samples(line)) { ignored_lines++; continue; }
       char* s = line;
       while (*s) {
         char* e; long v = std::strtol(s, &e, 10);
@@ -50,6 +60,7 @@ int main(int argc, char** argv) {
   }
   std::fclose(fp);
   if (x.empty()) { std::fprintf(stderr, "sin muestras\n"); return 1; }
+  if (!bin && ignored_lines) std::printf("(se ignoraron %u lineas con texto: mensajes intercalados en la captura)\n", ignored_lines);
   double mean = 0; uint16_t mn = 65535, mx = 0;
   for (auto v : x) { mean += v; if (v < mn) mn = v; if (v > mx) mx = v; }
   mean /= x.size();

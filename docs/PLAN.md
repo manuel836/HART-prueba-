@@ -21,7 +21,7 @@ resumen corto. No se avanza de fase si los criterios de aceptación no se cumple
 
 1. Revisar el entorno: g++/make, Python 3 (`numpy scipy matplotlib`) y `arduino-cli` con
    el core `esp32:esp32` 3.x **solo para compilar** (no hay ESP32 que programar).
-2. `make -C tests test` → 138 verificaciones OK y `sketch_check` decodifica la trama.
+2. `make -C tests test` → 150 verificaciones OK y `sketch_check` decodifica la trama.
 3. `arduino-cli compile --fqbn esp32:esp32:esp32 firmware/hart_diy` sin errores.
 
 **Aceptación**: pruebas OK, compilación OK, CI en verde.
@@ -56,7 +56,7 @@ resumen corto. No se avanza de fase si los criterios de aceptación no se cumple
    preámbulos 10 hasta el cmd 0 y luego `max(5, cmd0.min_preambles_m2s)`, descarta el eco
    propio, transmite dentro de RT2 con un equipo en burst.
 4. CLI: `scan [max]`, `info`, `pv`, `status` (cmd 48), `sniff on|off`, `stats`,
-   `raw <hex>` (solo si `is_write_command()` es falso), y para el modo analógico
+   `raw <hex>` (solo lecturas conocidas: `is_read_command()`), y para el modo analógico
    `fs`, `level`, `cap <s>`, `tone`, `selftest`.
 
 **Aceptación** (gemelo de H3 y H4):

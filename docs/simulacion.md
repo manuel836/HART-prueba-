@@ -118,7 +118,8 @@ sim equipos   sim hart <equipo> <falla> ...   sim dcs [on|off]   sim bus [reset]
 `sim tx` fija la corriente del transmisor (o de la salida de 4 hilos); `sim medir` es el
 multímetro patrón (valores reales del modelo, para calibrar); `sim estado` muestra K1,
 LED1, VSUP, puentes e interruptores; `sim reiniciar` reinicia el ESP32 conservando los
-ajustes guardados. `sim pv` llegó con el canal HART en modo bytes (S2a); `sim ruido`, con el modo analógico (S2b). Uso y formato de
+ajustes guardados. `sim pv` llegó con el canal HART en modo bytes (S2a); `sim ruido`, `sim hum`,
+`sim senal`, `sim analogico` y `sim captura`, con el modo analógico (S2b). Uso y formato de
 los guiones: [`sim/LEEME.md`](../sim/LEEME.md).
 
 ### 3.5 Escenarios (`sim/escenarios/*.json`)
@@ -152,7 +153,7 @@ GitHub Actions publica la demo en GitHub Pages: cualquiera la abre desde el tel�
 
 ## 4. Pruebas
 
-- **Unitarias** (`tests/`, ya hay 138 del núcleo y las de `app_tests`): se agregan para `HartMaster`, `Cli`, `Api`,
+- **Unitarias** (`tests/`, ya hay 150 del núcleo y las de `app_tests`): se agregan para `HartMaster`, `Cli`, `Api`,
   `Settings` y las partes portables de los drivers.
 - **Guiones de escenario** (`sim/pruebas/*.txt`): comandos y la salida esperada
   (expresiones regulares), en tiempo acelerado. Cada prueba de aceptación de hardware de

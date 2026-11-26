@@ -3,8 +3,8 @@
 //          TX_EN (GPIO33) solo en alto mientras se transmite (CLAUDE.md §6.4).
 //   Placa virtual: canal simulado en modo bytes o analógico (docs/simulacion.md §3.2).
 //
-// Se declara en S1 junto con las demás interfaces; se implementa y se afina en S2
-// (HartMaster y canal virtual).
+// S1 la declaró; S2 la implementa en la placa virtual (modo bytes y modo analógico) y S6
+// en el ESP32.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -23,9 +23,14 @@ struct HartPhy {
   virtual bool carrier() = 0;
   virtual float carrier_amplitude() = 0;   // amplitud pico suavizada (cuentas del ADC)
   virtual float adc_rate_hz() = 0;         // tasa REAL medida del ADC
-  // Captura de muestras crudas del ADC (comando cap): pide n muestras y luego se leen.
+  // Captura de muestras crudas del ADC (comando cap): pide n muestras; se van leyendo
+  // conforme llegan. false si esta PHY no entrega muestras (p. ej. el modo bytes).
   virtual bool start_capture(size_t n) = 0;
-  virtual size_t read_capture(uint16_t* dst, size_t max) = 0;
+  virtual size_t read_capture(uint16_t* dst, size_t max) = 0;   // saca las ya capturadas
+  virtual bool capturing() = 0;                                   // faltan muestras por capturar
+  // Tono de prueba continuo (1200 o 2200 Hz) por ms milisegundos, con TX_EN en alto solo
+  // mientras dura. false si esta PHY no lo soporta o ya está transmitiendo.
+  virtual bool start_tone(uint16_t hz, uint32_t ms) = 0;
 };
 
 }  // namespace hal

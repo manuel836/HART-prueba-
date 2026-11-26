@@ -1,0 +1,9 @@
+{
+  "nombre": "autoprueba_250",
+  "descripcion": "canal HART analogico: resistencia de 250 ohm entre LAZO+ y LAZO-, modo LAZO (K1 abierto), sin transmisor: el montaje de la autoprueba de H3",
+  "carga": "resistencia",
+  "resistencia_ohm": 250,
+  "jp1": true, "jp2": false,
+  "dip_armar": true, "dip_escritura": false,
+  "analogico": { "adc_ruido": 6, "semilla": 7 }
+}

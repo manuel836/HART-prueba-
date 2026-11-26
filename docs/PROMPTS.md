@@ -28,7 +28,7 @@ pidas conectar nada, ni puertos COM, ni subir firmware.
 Fase S0:
 1) Revisa el entorno y dime qué falta antes de instalarlo: g++/make, Python 3 con
    numpy/scipy/matplotlib y arduino-cli con el core esp32:esp32 3.x (solo para compilar).
-2) Corre make -C tests test (138 OK y el sketch_check) y compila firmware/hart_diy para
+2) Corre make -C tests test (150 OK y el sketch_check) y compila firmware/hart_diy para
    esp32:esp32:esp32 sin subirlo. Si en este entorno no se puede descargar el core del
    ESP32, dímelo y apóyate en el job "Compila para ESP32" del CI de GitHub.
 3) Dime si el CI de GitHub está en verde.

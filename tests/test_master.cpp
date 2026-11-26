@@ -9,6 +9,7 @@
 #include <vector>
 #include "../firmware/hart_diy/src/app/hart_master.h"
 #include "../firmware/hart_diy/src/app/hart_service.h"
+#include "../firmware/hart_diy/src/app/modem_tools.h"
 #include "../sim/devices/sim_device.h"
 
 static int g_ok = 0, g_fail = 0;
@@ -28,6 +29,7 @@ struct FakeBus : hal::HartPhy {
   std::vector<std::pair<uint8_t, uint8_t>> rx;
   uint32_t now = 0, resp_delay = 20;
   bool forced_carrier = false;
+  bool no_own_echo = false, corrupt_own_echo = false;   // para la autoprueba de eco
   hart::FrameParser parser;
   hart::Frame frame;
 
@@ -60,13 +62,16 @@ struct FakeBus : hal::HartPhy {
   float adc_rate_hz() override { return 38400; }
   bool start_capture(size_t) override { return false; }
   size_t read_capture(uint16_t*, size_t) override { return 0; }
+  bool capturing() override { return false; }
+  bool start_tone(uint16_t, uint32_t) override { return false; }
 
   void step() {
     for (size_t i = 0; i < air.size(); i++) {
       Tx& t = air[i];
       if (t.delivered || now < t.t1) continue;
       t.delivered = true;
-      for (uint8_t b : t.b) rx.push_back({b, 0});
+      if (!(t.ours && no_own_echo))
+        for (uint8_t b : t.b) rx.push_back({b, (uint8_t)(t.ours && corrupt_own_echo ? hart::RX_PARITY_ERR : 0)});
       if (!t.ours || !responder) continue;
       for (uint8_t b : t.b) {                              // el equipo oye nuestra petición
         if (!parser.push(b, 0, frame)) continue;
@@ -117,11 +122,11 @@ static Bytes ack_frame(const hart::Address& a, uint8_t cmd, uint8_t rc = 0) {
 // ------------------------------------------------------------------ pruebas
 static void test_read_whitelist() {
   SECTION("Solo lecturas conocidas (CLAUDE.md 2.1)");
-  CHECK(app::is_known_read_command(0) && app::is_known_read_command(3) && app::is_known_read_command(48));
-  CHECK(app::is_known_read_command(13) && app::is_known_read_command(20) && app::is_known_read_command(50));
-  CHECK(!app::is_known_read_command(6) && !app::is_known_read_command(18) && !app::is_known_read_command(40));
-  CHECK(!app::is_known_read_command(39) && !app::is_known_read_command(71) && !app::is_known_read_command(109));
-  CHECK(!app::is_known_read_command(130) && !app::is_known_read_command(254) && !app::is_known_read_command(255));
+  CHECK(hart::is_read_command(0) && hart::is_read_command(3) && hart::is_read_command(48));
+  CHECK(hart::is_read_command(13) && hart::is_read_command(20) && hart::is_read_command(50));
+  CHECK(!hart::is_read_command(6) && !hart::is_read_command(18) && !hart::is_read_command(40));
+  CHECK(!hart::is_read_command(39) && !hart::is_read_command(71) && !hart::is_read_command(109));
+  CHECK(!hart::is_read_command(130) && !hart::is_read_command(254) && !hart::is_read_command(255));
   Rig r;
   CHECK(!r.m.request(hart::Address::polling(0, false), 18));   // escritura
   CHECK(!r.m.request(hart::Address::polling(0, false), 39));   // no es lectura conocida
@@ -327,14 +332,75 @@ static void test_service() {
   CHECK(con2.has("ningun equipo respondio") && c2.count() == 0);
 }
 
+static void test_echo_test() {
+  SECTION("Autoprueba de eco (selftest): cmd 11 de difusion, sin respuesta de nadie");
+  {
+    Rig r;
+    CHECK(r.m.echo_test() && r.run_until_done());
+    CHECK(r.m.result() == HartMaster::Result::OK && r.m.attempts() == 1 && r.bus.sent.size() == 1);
+    hart::FrameParser p; hart::Frame f; bool got = false;
+    for (uint8_t b : r.bus.sent[0].second) got = p.push(b, 0, f) || got;
+    CHECK(got && f.is_request() && f.command == 11 && f.addr.is_long && f.byte_count == 6);
+    CHECK(f.addr.b[1] == 0 && f.addr.b[2] == 0 && f.addr.b[3] == 0 && f.addr.b[4] == 0);   // difusión
+    char tag[9]; hart::unpack_ascii(f.data, 6, tag);
+    CHECK(std::strcmp(tag, "#SELFTST") == 0);
+    CHECK(r.dev.writes_seen == 0);                                // es una lectura: nadie escribe nada
+  }
+  {
+    Rig r;   // sin eco: el receptor no oye nuestra trama
+    r.bus.no_own_echo = true;
+    CHECK(r.m.echo_test() && r.run_until_done() && r.m.result() == HartMaster::Result::NO_RESPONSE);
+    CHECK(r.bus.sent.size() == 1);                                // la autoprueba no reintenta
+  }
+  {
+    Rig r;   // eco con errores de paridad
+    r.bus.corrupt_own_echo = true;
+    CHECK(r.m.echo_test() && r.run_until_done() && r.m.result() == HartMaster::Result::BAD_FRAME);
+  }
+  {
+    Rig r;   // modo escucha: no transmite
+    r.m.set_listen_only(true);
+    CHECK(!r.m.echo_test() && r.bus.sent.empty());
+  }
+}
+
+static void test_modem_tools() {
+  SECTION("ModemTools: fs, selftest y lo que una PHY sin muestras no puede hacer");
+  Rig r;
+  BufCon con;
+  app::ModemTools t(r.m, r.bus, con);
+  auto run = [&](uint32_t max) {
+    for (uint32_t k = 0; k < max; k++) { r.bus.now++; r.bus.step(); r.m.tick(r.bus.now); t.tick(r.bus.now); if (!t.busy()) break; }
+  };
+  t.report_fs();
+  CHECK(con.has("38400.0 Hz medidos") && con.has("+0.00 %") && !con.has("AVISO"));
+  CHECK(!t.start_tone(1200, 500) && con.has("no genera tonos"));
+  CHECK(!t.start_capture(1000) && con.has("no entrega muestras"));
+  CHECK(t.start_selftest(5));
+  CHECK(!t.start_selftest(5) && con.has("hay una prueba en curso"));
+  run(20000);
+  CHECK(!t.busy() && con.has("selftest: 5/5 ecos correctos (0 con errores, 0 sin eco)"));
+  r.bus.corrupt_own_echo = true;
+  con.out.clear();
+  CHECK(t.start_selftest(3));
+  run(20000);
+  CHECK(con.has("selftest: 0/3 ecos correctos (3 con errores, 0 sin eco)") && con.has("revisa la amplitud de TX"));
+  r.m.set_listen_only(true);
+  con.out.clear();
+  CHECK(!t.start_selftest(3) && con.has("modo escucha activo"));
+  CHECK(std::fabs(app::ModemTools::counts_to_mvpp(165) - 100.0f) < 0.1f);   // umbral ON = ~100 mVpp
+}
+
 int main() {
-  std::printf("Pruebas del maestro HART (src/app/hart_master, hart_service) v%s\n", HART_CORE_VERSION);
+  std::printf("Pruebas del maestro HART (src/app/hart_master, hart_service, modem_tools) v%s\n", HART_CORE_VERSION);
   test_read_whitelist();
   test_basic_transaction();
   test_retries();
   test_bus_turns();
   test_listen_only();
   test_service();
+  test_echo_test();
+  test_modem_tools();
   std::printf("\nRESULTADO (maestro): %d verificaciones OK, %d fallas\n", g_ok, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

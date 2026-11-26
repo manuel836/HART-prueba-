@@ -61,11 +61,13 @@ y por USB/serial; además medir mA y hacer prueba de lazo y ajuste 4-20 mA.
 1. **Toda escritura HART pasa por `hart::check_write()` y `hart::WriteSession`**
    (`src/hart/hart_write_guard.h`). No existe otro camino para mandar un comando de
    escritura: ni la CLI, ni la web, ni un comando "raw". Si un comando no es de lectura
-   conocida (`is_write_command()`), se trata como escritura.
+   conocida (lista blanca `is_read_command()`), se trata como escritura
+   (`is_write_command()` es exactamente lo contrario).
 2. Candados de escritura (todos): `HART_ALLOW_WRITES = 1`, DIP **ESCRITURA** en ON
    (GPIO18 en bajo), equipo identificado en esta sesión (cmd 0 + cmd 15) y no
    protegido, confirmación en 2 pasos (prepare → token → commit en < 30 s, mismo
-   equipo), modo experto para cmd 6, 42 y específicos (128–253). En modo **LAZO**
+   equipo), modo experto para cmd 6, 42 y toda escritura que el firmware no sabe armar
+   (específicos 128–253, 254/255 y cualquier comando desconocido). En modo **LAZO**
    (lazo vivo), los comandos que cambian la medición o la corriente exigen que el
    usuario confirme "lazo en manual / bypass autorizado".
 3. **Corriente fija (cmd 40)**: siempre con `FixedCurrentWatchdog`; al salir de la
@@ -140,16 +142,18 @@ firmware/hart_diy/         sketch de Arduino (abrir hart_diy.ino en Arduino IDE)
     hart_link.*            tramas: armado, parser, direcciones
     hart_app.*             comandos de lectura 0,1,2,3,12,13,14,15,20; tablas
     hart_describe.*        texto legible de una trama (CLI / sniffer)
-    hart_write.*           peticiones de ESCRITURA (6,17,18,19,22,34-47,49,59), eco, códigos
+    hart_write.*           lectura/escritura (lista blanca), peticiones de ESCRITURA
+                           (6,17,18,19,22,34-47,49,59), eco, códigos
     hart_write_guard.*     candados, sesión de 2 pasos, vigilante de corriente fija
     hart_trim.*            ajuste asistido 4-20 mA (40/45/46) y prueba de lazo
     loop_power.*           modos LAZO/ALIMENTAR con enclavamiento; escalas del ADS1115
-tests/                     pruebas en PC (make test): 138 del núcleo + app_tests + master_tests + sketch_check
+tests/                     pruebas en PC (make test): 150 del núcleo + app_tests + master_tests + sketch_check
   sim_channel.h            canal simulado: lazo + front-end + ADC del ESP32
   sim_device.h             incluye sim/devices/sim_device.h (transmisor HART simulado)
   arduino_stub/            Arduino.h falso con las macros del core: compila el sketch en PC
 sim/                       placa virtual (sim/LEEME.md): placa_virtual (CLI; --web en S3), modelo_placa,
-                           canal_hart (bus HART en modo bytes, equipos, DCS), devices/sim_device.h,
+                           canal_hart (bus HART en modo bytes, equipos, DCS), phy_analogica (FSK,
+                           ruido, front-end y ADC; usa tests/sim_channel.h), devices/sim_device.h,
                            escenarios/*.json, pruebas/*.txt (guiones); make -C sim test
 web/                       (S3) fuente de la página web; S7: demo WebAssembly
 tools/                     decodificador de capturas, DSP de referencia en Python, AFE
@@ -222,7 +226,7 @@ hardware/                  planos_hart_diy_v2.pdf, láminas SVG/PNG, BOM, pcb_ru
 
 ## 8. Cómo trabajar (flujo)
 
-1. Antes de cambiar el núcleo: `cd tests && make test` (deben salir 138 OK y el
+1. Antes de cambiar el núcleo: `cd tests && make test` (deben salir 150 OK y el
    `sketch_check` debe decodificar la trama de prueba). Cuando exista `sim/`:
    `make -C sim test` (guiones de escenario) también en verde.
 2. Problemas de señal: comando `cap <segundos>` → `#CAPTURE fs=<Hz medida> n=<N>` +

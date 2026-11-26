@@ -93,7 +93,9 @@ struct Device {
       return build_frame(out, max, resp_preambles, FrameType::ACK, req.addr, req.command, d, err ? 0 : n, st);
     };
     if (busy_next > 0) { busy_next--; return reply(32); }
-    bool is_write = is_write_command(req.command) && req.command < 128;
+    // El equipo simulado solo "escribe" con las escrituras que implementa; a lo demás
+    // (lecturas que no conoce, comandos desconocidos) responde 64, como un equipo real
+    bool is_write = is_known_write_command(req.command);
     if (is_write) writes_seen++;
     if (is_write && write_protect) return reply(7);
     if (is_write && locked) return reply(16);
