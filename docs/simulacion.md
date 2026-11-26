@@ -118,7 +118,8 @@ sim equipos   sim hart <equipo> <falla> ...   sim dcs [on|off]   sim bus [reset]
 `sim tx` fija la corriente del transmisor (o de la salida de 4 hilos); `sim medir` es el
 multímetro patrón (valores reales del modelo, para calibrar); `sim estado` muestra K1,
 LED1, VSUP, puentes e interruptores; `sim reiniciar` reinicia el ESP32 conservando los
-ajustes guardados. `sim pv` llegó con el canal HART en modo bytes (S2a); `sim ruido`, con el modo analógico (S2b). Uso y formato de
+ajustes guardados. `sim pv` llegó con el canal HART en modo bytes (S2a); `sim ruido`, `sim hum`,
+`sim senal`, `sim analogico` y `sim captura`, con el modo analógico (S2b). Uso y formato de
 los guiones: [`sim/LEEME.md`](../sim/LEEME.md).
 
 ### 3.5 Escenarios (`sim/escenarios/*.json`)

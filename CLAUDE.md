@@ -149,7 +149,8 @@ tests/                     pruebas en PC (make test): 138 del núcleo + app_test
   sim_device.h             incluye sim/devices/sim_device.h (transmisor HART simulado)
   arduino_stub/            Arduino.h falso con las macros del core: compila el sketch en PC
 sim/                       placa virtual (sim/LEEME.md): placa_virtual (CLI; --web en S3), modelo_placa,
-                           canal_hart (bus HART en modo bytes, equipos, DCS), devices/sim_device.h,
+                           canal_hart (bus HART en modo bytes, equipos, DCS), phy_analogica (FSK,
+                           ruido, front-end y ADC; usa tests/sim_channel.h), devices/sim_device.h,
                            escenarios/*.json, pruebas/*.txt (guiones); make -C sim test
 web/                       (S3) fuente de la página web; S7: demo WebAssembly
 tools/                     decodificador de capturas, DSP de referencia en Python, AFE
