@@ -1,0 +1,140 @@
+# S2b — Canal HART en modo analógico (gemelo en simulación de las pruebas del módem de H3
+# y de H4 con ruido). Criterios de docs/PLAN.md (S2): ruido_alto con >= 99.5 % a la
+# primera y 100 % con reintentos, selftest 100/100, y una captura de 'cap 1' que
+# decodifican tools/hart_decode y tools/analyze_capture.py (make -C sim test / capturas-py).
+
+== autoprueba_250: 250 ohm entre LAZO+ y LAZO-, modo LAZO (el montaje de H3)
+> sim escenario autoprueba_250
+? canal HART ANALOGICO
+> fs
+?num ADC: ([0-9.]+) Hz 37632 39168
+? el demodulador usa esa tasa
+! AVISO
+> level
+> sim espera
+? portadora 0 % del tiempo; sin portadora
+?num piso de ruido ([0-9]+) cuentas 0 30
+
+== autoprueba_250: tone 1200 2000 da ~0.4 Vpp en bornes (0.41-0.45 Vpp sobre 250 ohm)
+> tone 1200 2000
+? tono de 1200 Hz por 2000 ms
+> sim tiempo paso 100
+> level 1
+> sim espera
+? portadora 100 % del tiempo
+?num ~([0-9]+) mVpp en el lazo 380 480
+? tono terminado \(TX_EN abajo\)
+> sim tiempo paso 200
+> tone 2200 500
+> sim tiempo paso 100
+> level 1
+> sim espera
+?num ~([0-9]+) mVpp en el lazo 330 480
+
+== autoprueba_250: selftest 100/100 (y una captura mientras corre)
+> sim tiempo paso 200
+> cap 1
+? #CAPTURE fs=38400\.0 n=38400 gpio=34
+> selftest 100
+> sim espera
+? selftest: 100/100 ecos correctos \(0 con errores, 0 sin eco\)
+? #END
+> sim captura capturas/s2_autoprueba.txt
+? captura guardada en capturas/s2_autoprueba.txt \(240[0-9] lineas\)
+
+== autoprueba_250: con 250 ohm solos, power on termina en sobrecorriente (el limitador de 31 mA)
+> power on
+> sim tiempo paso 1500
+? \[lazo\] sobrecorriente o corto en bornes
+
+== banco_analogico: transmisor de 1 mApp en ALIMENTAR (290 mVpp en el lazo)
+> sim escenario banco_analogico
+> power on
+> sim tiempo paso 500
+? \[lazo\] lazo alimentado por la placa
+> scan
+> sim espera
+? dir 0: Rosemount \(0x26\) tipo 0x2606 ID 123456 HART 7  TAG 'PT-101'
+> info
+> sim espera
+? TAG: 'PT-101'  TAG largo: 'PT-101 CALDERA 2 VAPOR'
+? rango: 0\.000 \.\. 1000\.000 kPa
+> cap 1
+> pv
+> sim espera
+? PV=500\.000 kPa  I=12\.000 mA  %=50\.00
+? #END
+> sim captura capturas/s2_banco.txt
+? captura guardada
+> bench 200
+> level 2
+> sim espera
+# el pico es nuestro propio eco: ~0.5 Vpp en ALIMENTAR (CLAUDE.md, HART_DAC_AMPLITUDE = 46)
+?num ~([0-9]+) mVpp en el lazo 430 560
+?num portadora ([0-9]+) % del tiempo 50 100
+? bench: 200 transacciones: 200 OK \(200 a la primera = 100\.00 %
+> sim analogico
+? senal de los equipos 290 mVpp en el lazo, TX 0\.443 V/V
+? \(0 con error de paridad/marco
+
+== ruido_alto: senal de 150 mVpp, hum de 0.5 Vpp, 3 mVrms, ADC con ruido y reloj +1.5 %
+> sim escenario ruido_alto
+> fs
+?num ADC: ([0-9.]+) Hz 38900 39050
+?num \(nominal 38400 Hz, ([-+0-9.]+) %\) 1.4 1.6
+! AVISO
+> power on
+> sim tiempo paso 500
+> scan
+> sim espera
+? dir 0: .* TAG 'PT-101'
+> cap 1
+> pv
+> sim espera
+? PV=500\.000 kPa  I=12\.000 mA
+? #END
+> sim captura capturas/s2_ruido_alto.txt
+? captura guardada
+
+== ruido_alto: 1000 transacciones (>= 99.5 % a la primera y 100 % con reintentos)
+> bench 1000
+> sim espera
+?num a la primera = ([0-9.]+) % 99.5 100
+?num con reintentos ([0-9.]+) % 100 100
+? fallas: sin respuesta 0, tramas malas 0
+> sim analogico
+? senal de los equipos 150 mVpp en el lazo
+? ruido 3\.0 mVrms, hum 0\.50 Vpp a 60 Hz, ruido ADC 10 cuentas, reloj ADC \+1\.50 %
+
+== ruido_alto: selftest 100/100 tambien con ruido
+> selftest 100
+> sim espera
+? selftest: 100/100 ecos correctos
+
+== ruido_alto: si la senal baja a 80 mVpp (debajo de la norma) el detector ya no la ve
+> sim senal 80
+> level 1
+> pv
+> sim espera
+! PV=
+? dir 0 cmd 3: sin respuesta \(3 intentos\)
+> sim senal 150
+
+== tone no se transmite en un lazo vivo ni en modo escucha
+> sim escenario lazo_vivo
+> tone 1200 1000
+? tone es una prueba de banco: hay voltaje en bornes \(lazo vivo\)
+> sniff on
+> selftest 5
+? modo escucha activo: la placa no transmite
+> sniff off
+> sim escenario banco_hart7
+> power on
+> sim tiempo paso 500
+> tone 1200 500
+? esta PHY no genera tonos \(placa virtual en modo bytes\)
+> cap 1
+? esta PHY no entrega muestras del ADC
+> selftest 10
+> sim espera
+? selftest: 10/10 ecos correctos

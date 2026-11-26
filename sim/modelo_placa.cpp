@@ -56,6 +56,7 @@ const char* nombre_carga(Carga c) {
     case Carga::TX2: return "tx2";
     case Carga::TX4: return "tx4";
     case Carga::LAZO_VIVO: return "lazo_vivo";
+    case Carga::RESISTENCIA: return "resistencia";
   }
   return "?";
 }
@@ -82,7 +83,7 @@ Nodos resolver(const EstadoPlaca& e) {
   const double r_sh = e.err.shunt_ohm / 1000.0;   // kΩ: V = mA · kΩ
 
   // Lo que hay en bornes (las fallas mandan sobre la carga del escenario)
-  enum class Q { NADA, TX2, TX4, VIVO, FUENTE, CORTO, DIODO } q;
+  enum class Q { NADA, TX2, TX4, VIVO, FUENTE, CORTO, DIODO, RES } q;
   switch (e.falla) {
     case Falla::CORTO: q = Q::CORTO; break;
     case Falla::ABIERTO: q = Q::NADA; break;
@@ -93,6 +94,7 @@ Nodos resolver(const EstadoPlaca& e) {
         case Carga::TX2: q = Q::TX2; break;
         case Carga::TX4: q = Q::TX4; break;
         case Carga::LAZO_VIVO: q = Q::VIVO; break;
+        case Carga::RESISTENCIA: q = Q::RES; break;
         default: q = Q::NADA; break;
       }
   }
@@ -128,6 +130,22 @@ Nodos resolver(const EstadoPlaca& e) {
       case Q::DIODO:   // transmisor al revés: conduce su diodo de protección
         i = ilim; v = etapa ? 0.7 : 0; n.i_carga_ma = i;
         break;
+      case Q::RES: {   // resistor solo: la etapa lo alimenta (con 250 ohm pide más de 31 mA: limita)
+        if (!etapa) break;
+        double r_k = e.r_ohm / 1000.0;
+        if (v_etapa(ilim, n.vsup) >= ilim * r_k) { i = ilim; }
+        else {
+          double lo = 0, hi = ilim;
+          for (int k = 0; k < 60; k++) {
+            double mid = 0.5 * (lo + hi);
+            if (v_etapa(mid, n.vsup) > mid * r_k) lo = mid; else hi = mid;
+          }
+          i = lo;
+        }
+        v = i * r_k;
+        n.i_carga_ma = i;
+        break;
+      }
       case Q::FUENTE:  // voltaje externo rígido en bornes
         v = e.falla_v;
         i = etapa ? i_etapa(v, n.vsup) : 0;

@@ -21,8 +21,12 @@ jobs:
       - uses: actions/checkout@v5
       - name: Núcleo HART + aplicación + sketch_check
         run: make -C tests test
-      - name: Placa virtual (guiones de escenario)
+      - name: Placa virtual (guiones de escenario y capturas con tools/hart_decode)
         run: make -C sim test
+      - name: Capturas con tools/analyze_capture.py
+        run: |
+          python3 -m pip install --quiet -r tools/requirements.txt
+          make -C sim capturas-py
 
   firmware:
     name: Compila para ESP32

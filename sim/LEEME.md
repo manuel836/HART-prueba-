@@ -11,6 +11,7 @@ firmware/hart_diy/src/app/   App: Meas, BoardLoopPowerIO, WriteSwitch, Cli, ajus
 sim/hal_sim.h, kv_archivo    las interfaces implementadas en la PC
 sim/modelo_placa.*           modelo eléctrico (valores de SPICE) + ADS1115 virtual con errores
 sim/canal_hart.*             canal HART en modo bytes: bus, PhyBytes, equipos y DCS (S2)
+sim/phy_analogica.*          canal HART en modo analógico: FSK, ruido, front-end y ADC (S2b)
 sim/devices/sim_device.h     transmisor HART simulado (lo comparte tests/)
 sim/placa_virtual.cpp        programa: CLI interactiva y ejecutor de guiones
 sim/escenarios/*.json        qué hay conectado en bornes, puentes e interruptores
@@ -23,7 +24,8 @@ Linux, macOS, WSL o Windows con g++ (WinLibs/MSYS2):
 
 ```
 make -C sim                                  # compila sim/placa_virtual
-make -C sim test                             # corre todos los guiones de sim/pruebas/
+make -C sim test                             # todos los guiones de sim/pruebas/ y las capturas con tools/hart_decode
+make -C sim capturas-py                      # las mismas capturas con tools/analyze_capture.py (numpy, scipy)
 sim/placa_virtual --escenario banco_hart7    # CLI interactiva en tiempo real
 sim/placa_virtual --escenario banco_hart7 --kv ajustes.json   # guarda la calibración en un archivo
 sim/placa_virtual --script sim/pruebas/s1_enclavamientos.txt -v   # un guion, mostrando toda la salida
@@ -79,6 +81,22 @@ operaciones no bloquean: el resultado sale cuando termina (en un guion, usa `sim
 | `sniff on\|off` | modo escucha: muestra todas las tramas del lazo y la placa NO transmite |
 | `stats` / `stop` | estadísticas del maestro / cancela la operación en curso |
 
+## Pruebas del módem (S2b)
+
+Las mismas que tendrá el ESP32 (`src/app/modem_tools`). Necesitan una PHY con muestras: en
+la placa virtual, un escenario analógico (con la sección `analogico`).
+
+| Comando | Qué hace |
+|---|---|
+| `fs` | tasa REAL del ADC y la que usa el demodulador; avisa si se sale de ±2 % |
+| `level [s]` | % del tiempo con portadora, pico y piso de ruido en cuentas y en mVpp del lazo (cuentas ≈ 1.65 × mVpp) |
+| `cap <s>` | captura cruda del ADC (1 o 2 s): `#CAPTURE fs=<Hz> n=<N> gpio=34`, cuentas, `#END`; corre junto con lo demás |
+| `tone 1200\|2200 <ms>` | tono de prueba con el mismo DAC; se niega en un lazo vivo, en modo escucha y con portadora |
+| `selftest [n]` | n tramas propias (cmd 11 de difusión con un TAG que no existe: nadie responde) que el propio receptor debe decodificar |
+
+`tools/hart_decode` y `tools/analyze_capture.py` ignoran las líneas con texto dentro de una
+captura (un mensaje del firmware que se coló entre las muestras): solo leen cuentas.
+
 ## Comandos de simulación
 
 | Comando | Qué hace |
@@ -102,6 +120,9 @@ operaciones no bloquean: el resultado sale cuando termina (en un guion, usa `sim
 | `sim hart <equipo> lento <ms>` | tiempo de respuesta del equipo (normal 20 ms; STO = 256.7 ms) |
 | `sim dcs [on\|off]` | maestro primario del escenario: transacciones, OK, fallas, reintentos |
 | `sim bus [reset]` | tramas en el lazo y **choques** (dos transmisiones encimadas) |
+| `sim analogico` | canal analógico: señal de los equipos, ganancia de TX, ruido, hum, bytes demodulados |
+| `sim ruido <mVrms>` / `sim hum <Vpp> [Hz]` / `sim senal <mVpp>` | cambian el canal analógico en vivo |
+| `sim captura <archivo>` | guarda la última captura de `cap` (`#CAPTURE` … `#END`) para los decodificadores |
 
 Con equipos HART en el escenario, `sim tx <mA>` fuerza la salida del equipo 1 (como el
 transmisor en prueba de lazo desde sus botones) y `sim pv 1 <valor>` la libera.
@@ -119,6 +140,9 @@ transmisor en prueba de lazo desde sus botones) y `sim pv 1 <valor>` la libera.
 | `burst` | transmisor HART 7 en modo burst (cmd 3) con la PV en rampa |
 | `banco_hart5_temp` | transmisor de temperatura HART 5 (cmd 0 de 12 bytes, sin TAG largo) |
 | `protegido` | 2 equipos: uno protegido contra escritura y otro con bloqueo local (para S5) |
+| `autoprueba_250` | **analógico**: 250 Ω entre LAZO+ y LAZO−, modo LAZO, sin transmisor (el montaje de la autoprueba de H3) |
+| `banco_analogico` | **analógico**: transmisor HART 7 de 1 mApp en ALIMENTAR (290 mVpp en el lazo) |
+| `ruido_alto` | **analógico**: 150 mVpp, transmisor −1 % en frecuencia, hum de 0.5 Vpp, 3 mVrms, 10 cuentas de ruido en el ADC y su reloj +1.5 % |
 
 En `banco_hart7` el transmisor es HART 7 (`PT-101`, PV 500 kPa = 12 mA); en `lazo_vivo`
 es `FT-205` y el DCS (maestro primario) lo lee cada segundo.
@@ -135,6 +159,11 @@ Equipos HART (`equipos`: lista): `tag`, `descriptor`, `mensaje`, `tag_largo`, `p
 `demora_ms`, `burst`, `burst_cmd`, `protegido`, `bloqueo`, `pv_rampa`, `pv_ruido`. La
 corriente del lazo es la suma de las salidas de los equipos, y un equipo sin
 alimentación no contesta. Maestro primario: `dcs` con `periodo_ms`, `cmd` y `poll`.
+
+Canal analógico (`analogico`; si existe la sección, el escenario usa la PHY analógica):
+`senal_mvpp` (o `amplitud_ma`, que se multiplica por la impedancia del modo), `dcs_mvpp`,
+`tono_err`, `hum_vpp`, `hum_hz`, `ruido_mvrms`, `adc_ruido`, `fs_err`, `semilla`. Carga
+`resistencia` con `resistencia_ohm`: un resistor solo en bornes.
 
 ## Guiones (`pruebas/*.txt`)
 
@@ -179,4 +208,19 @@ M fallas` y sale con código 1 si algo falló (así lo usa el CI).
   primario, que por eso siempre gana). El DCS simulado sigue las mismas reglas desde el
   lado del primario, con código propio (no comparte nada con `app::HartMaster`).
 - Un equipo en burst manda su trama tras RT2 de silencio y alterna el bit de maestro.
-- El modo analógico (FSK con ruido y hum, `fs`, `level`, `cap`, `tone`, `selftest`) llega en S2b.
+
+## Canal HART en modo analógico (S2b)
+
+- El lazo se sintetiza a 384 kHz con los modelos de `tests/sim_channel.h` (los mismos que
+  validan el demodulador en las pruebas del núcleo).
+- Equipos y DCS: FSK de fase continua; amplitud = su corriente HART (1 mApp) × la impedancia
+  del modo, de `resultados.txt`: 290 Ω en ALIMENTAR, 247 Ω en LAZO y 4 HILOS.
+- Nuestro TX: el mismo `FskTx` del ESP32 a 38.4 kHz (`HART_DAC_CENTER`, `HART_DAC_AMPLITUDE`),
+  retenido entre muestras, Sallen-Key de 2 polos a 4.95 kHz y la ganancia TXA→bornes del modo
+  (0.443 ALIMENTAR, 0.348 LAZO, 0.411 4 HILOS, 0.375 sobre 250 Ω). Con 250 Ω, `tone 1200`
+  da ≈ 425 mVpp en bornes (el 0.41–0.45 Vpp de CLAUDE.md).
+- Se suman hum y ruido, pasa por el front-end (pasa-banda 480 Hz–4 kHz, ganancia ≈ 3), se
+  muestrea como el ADC de 12 bits (atenuación 12 dB, ruido, error de reloj) y lo demodula el
+  mismo `FskRx`. El eco propio, la portadora, `level` y `cap` salen de ahí, no de un modelo ideal.
+- Los equipos y el DCS siguen recibiendo los bytes por el bus: se supone que sus módems son
+  buenos; lo que se prueba es nuestro receptor y, con `selftest`, nuestro modulador.
