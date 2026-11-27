@@ -240,7 +240,7 @@ void HartService::finish_() {
   waiting_ = false;
 }
 
-bool HartService::issue_(uint8_t cmd, bool use_long, const uint8_t* data, uint8_t n) {
+bool HartService::issue_(uint8_t cmd, bool use_long, const uint8_t* data, uint8_t n, bool once_on_silence) {
   hart::Address a = hart::Address::polling(poll_, m_.primary());
   if (use_long) {
     const DeviceInfo* d = cache_.get(poll_);
@@ -248,7 +248,7 @@ bool HartService::issue_(uint8_t cmd, bool use_long, const uint8_t* data, uint8_
     a = d->long_addr;
   }
   cur_cmd_ = cmd;
-  if (!m_.request(a, cmd, data, n)) {
+  if (!m_.request(a, cmd, data, n, once_on_silence)) {
     con_.printf("[hart] no se pudo mandar el cmd %u\n", cmd);
     finish_();
     return false;
@@ -292,7 +292,9 @@ void HartService::advance_(uint32_t now) {
       finish_();
       return;
     }
-    if (step_ == 0) issue_(0, false);
+    // Barrido de varias direcciones: una dirección callada se intenta una vez (0..63 en
+    // menos de un minuto en vez de ~100 s); si se oye algo, se reintenta como siempre.
+    if (step_ == 0) issue_(0, false, nullptr, 0, poll_end_ > 0);
     else issue_(13, true);
     return;
   }

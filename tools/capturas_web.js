@@ -4,6 +4,8 @@
 //   node tools/capturas_web.js http://127.0.0.1:18080 docs/img banco
 //   cd sim && ./placa_virtual --escenario lazo_vivo --web 18081 &
 //   node tools/capturas_web.js http://127.0.0.1:18081 docs/img lazo
+//   cd sim && ./placa_virtual --escenario banco_analogico --web 18082 &
+//   node tools/capturas_web.js http://127.0.0.1:18082 docs/img ajustes
 //
 // Requiere Playwright (npm i playwright; o el que ya traiga el entorno). No corre en el CI:
 // las capturas se guardan en docs/img/ y se muestran en el PR.
@@ -43,6 +45,34 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     out.descarga = dl.suggestedFilename();
     out.pv = await page.textContent("#e-pv");
     out.vivo = await page.textContent("#e-live");
+  } else if (modo === "ajustes") {
+    // banco_analogico (S4): equipo en vivo, nivel medido, calibración esperando el punto 2,
+    // y un ajuste fuera de rango rechazado con el porqué
+    await page.click("#b-alim");
+    await sleep(1500);
+    await page.click("#b-scan");
+    await page.waitForSelector("#lista button", { timeout: 20000 });
+    await sleep(6000);
+    await page.evaluate(() => { document.getElementById("aj").open = true; });
+    await sleep(1500);
+    await page.click("#b-nivel");
+    await sleep(3500);
+    out.nivel = await page.textContent("#nivel");
+    await page.fill("#cal-r1", "12.000");
+    await page.fill("#cal-r2", "20.000");
+    await page.click("#b-cal");
+    await sleep(2500);
+    out.cal = await page.textContent("#cal-msg");
+    await page.evaluate(() => document.querySelector(".aj h3").scrollIntoView());
+    await page.screenshot({ path: `${dir}/s4_1_calibracion.png` });
+    await page.click("#b-cal-x");
+    await page.fill("#s-tx_amp", "99");
+    await page.click("#b-set-modem");
+    await sleep(800);
+    out.error = await page.textContent("#set-msg");
+    await page.evaluate(() => document.getElementById("s-cd_off").scrollIntoView({ block: "start" }));
+    await page.screenshot({ path: `${dir}/s4_2_ajustes.png` });
+    await page.fill("#s-tx_amp", "46");
   } else {
     // lazo_vivo: ALIMENTAR se niega (enclavamiento) y la escucha muestra al DCS
     await page.click("#b-alim");

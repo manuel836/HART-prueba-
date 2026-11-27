@@ -52,7 +52,10 @@ public:
 
   // Empieza una transacción de LECTURA. false si hay una en curso, en modo escucha, o si el
   // comando no es una lectura conocida. El bit de maestro de la dirección lo pone el maestro.
-  bool request(const hart::Address& addr, uint8_t cmd, const uint8_t* data = nullptr, uint8_t n = 0);
+  // once_on_silence (barridos, S4): si NADIE contesta se intenta una sola vez; si se oye algo
+  // (trama con errores, error de comunicación, ocupado) se reintenta como siempre.
+  bool request(const hart::Address& addr, uint8_t cmd, const uint8_t* data = nullptr, uint8_t n = 0,
+               bool once_on_silence = false);
   // Autoprueba (selftest): manda UNA trama de difusión con el cmd 11 y un TAG que ningún
   // equipo tiene, y verifica que el propio receptor la decodifique igual (eco). Respeta el
   // turno y el modo escucha. Resultado: OK = eco correcto; BAD_FRAME = eco con errores;
@@ -72,6 +75,9 @@ public:
   void set_listen_only(bool on);
   bool listen_only() const { return listen_only_; }
   bool primary() const { return cfg_.primary; }
+  // Maestro primario o secundario (ajuste 'maestro'): cambia el bit 7 de la dirección y el
+  // RT1. false si hay una transacción en curso (se reintenta cuando quede libre).
+  bool set_primary(bool primary);
   bool carrier() const { return carrier_; }      // portadora vista en el último tick
   const Config& config() const { return cfg_; }
   const Stats& stats() const { return stats_; }
@@ -103,7 +109,7 @@ private:
   // Petición en curso
   hart::Address addr_;
   uint8_t cmd_ = 0, data_[32] = {}, n_ = 0, attempt_ = 0;
-  bool echo_only_ = false, bad_echo_ = false;
+  bool echo_only_ = false, bad_echo_ = false, once_on_silence_ = false;
   uint8_t sent_[64] = {};
   size_t sent_len_ = 0;
   hart::Frame resp_;

@@ -92,6 +92,17 @@ canvas{width:100%;height:170px;display:block;margin-top:8px;background:#0f1318;b
 .tramas li.eco{color:#8fa0b2}
 .tramas .tm,.log .tm{color:var(--mut)}
 footer{max-width:560px;margin:0 auto;padding:0 16px 24px;font-size:13px;color:var(--mut)}
+.aj h3{font-size:18px;margin:18px 0 8px;color:var(--txt);border-top:1px solid var(--line);padding-top:14px}
+.aj h3:first-of-type{border-top:0;padding-top:0}
+.fld{display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;margin:8px 0}
+.fld label{font-size:16px}
+.fld .hint{grid-column:1/-1;font-size:14px;color:var(--mut);margin-top:-4px}
+input{font:inherit;font-size:18px;background:#1c232c;color:var(--txt);border:2px solid var(--line);border-radius:10px;
+  min-height:48px;padding:6px 10px;width:9.5em;max-width:100%}
+input.wide{width:100%}
+.btn.sec{min-height:52px;font-size:17px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.msg.ok{color:var(--ok)} .msg.aviso{color:var(--warn)}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -100,7 +111,7 @@ footer{max-width:560px;margin:0 auto;padding:0 16px 24px;font-size:13px;color:va
 <div id="off" class="off" hidden>SIN CONEXIÓN CON LA PLACA · reintentando…</div>
 <header>
   <h1>HART DIY</h1>
-  <span id="car" class="dot" title="Portadora HART en el lazo (el LED azul)"><i></i>PORTADORA</span>
+  <span id="car" class="dot" title="Portadora HART en el lazo (el LED azul)"><i></i><span id="car-t">PORTADORA</span></span>
 </header>
 <div id="esc" class="esc">ESCRITURA: …</div>
 <noscript><main><div class="card">Esta página necesita JavaScript.</div></main></noscript>
@@ -126,8 +137,8 @@ footer{max-width:560px;margin:0 auto;padding:0 16px 24px;font-size:13px;color:va
     <button id="b-scan" class="btn" type="button" style="flex:1">ESCANEAR</button>
     <select id="rango" aria-label="Direcciones a buscar">
       <option value="0">solo dir 0</option>
-      <option value="15">0..15 (multidrop)</option>
-      <option value="63">0..63</option>
+      <option value="15">0..15 (~10 s)</option>
+      <option value="63">0..63 (~40 s)</option>
     </select>
   </div>
   <div id="scan-st" class="small" style="margin-top:6px"></div>
@@ -175,7 +186,55 @@ footer{max-width:560px;margin:0 auto;padding:0 16px 24px;font-size:13px;color:va
 </section>
 
 <section class="card">
-  <details id="log-box"><summary>Mensajes de la placa</summary><ol id="log" class="log"></ol></details>
+  <details id="log-box"><summary>Mensajes de la placa</summary>
+    <button id="b-bitacora" class="btn sec wide" type="button" style="width:100%;margin-top:6px">DESCARGAR BITÁCORA (.txt)</button>
+    <ol id="log" class="log"></ol></details>
+</section>
+
+<section class="card aj">
+  <details id="aj"><summary>Ajustes y calibración</summary>
+
+  <h3>Calibración de 2 puntos</h3>
+  <div class="small" id="cal-act">…</div>
+  <div class="fld"><label for="cal-tipo">Qué se calibra</label>
+    <select id="cal-tipo"><option value="ma">mA (patrón en serie)</option><option value="v">V (voltímetro en bornes)</option></select></div>
+  <div class="fld"><label for="cal-r1">Patrón en el punto 1</label><input id="cal-r1" inputmode="decimal" value="4.000"></div>
+  <div class="fld"><label for="cal-r2">Patrón en el punto 2</label><input id="cal-r2" inputmode="decimal" value="20.000"></div>
+  <div class="small" id="cal-med"></div>
+  <div class="two" style="margin-top:8px;grid-template-columns:3fr 2fr">
+    <button id="b-cal" class="btn sec" type="button">MEDIR PUNTO 1</button>
+    <button id="b-cal-x" class="btn sec" type="button">CANCELAR</button>
+  </div>
+  <div id="cal-msg" class="msg"></div>
+  <button id="b-cal-borrar" class="btn sec" type="button" style="width:100%;margin-top:8px">CALIBRACIÓN DE FÁBRICA</button>
+
+  <h3>Nivel de la señal HART</h3>
+  <button id="b-nivel" class="btn sec" type="button" style="width:100%">MEDIR NIVEL (2 s)</button>
+  <div id="nivel" class="msg"></div>
+
+  <h3>Módem y maestro</h3>
+  <div class="fld"><label for="s-tx_amp">Amplitud de TX</label><input id="s-tx_amp" type="number" inputmode="numeric">
+    <div class="hint" id="h-tx_amp"></div></div>
+  <div class="fld"><label for="s-dac_centro">Centro del DAC</label><input id="s-dac_centro" type="number" inputmode="numeric">
+    <div class="hint" id="h-dac_centro"></div></div>
+  <div class="fld"><label for="s-cd_on">Portadora ON</label><input id="s-cd_on" type="number" inputmode="numeric">
+    <div class="hint" id="h-cd_on"></div></div>
+  <div class="fld"><label for="s-cd_off">Portadora OFF</label><input id="s-cd_off" type="number" inputmode="numeric">
+    <div class="hint" id="h-cd_off"></div></div>
+  <div class="fld"><label for="s-maestro">Maestro</label>
+    <select id="s-maestro"><option value="secundario">secundario (recomendado)</option><option value="primario">primario</option></select></div>
+  <button id="b-set-modem" class="btn sec" type="button" style="width:100%">GUARDAR MÓDEM Y MAESTRO</button>
+
+  <h3>WiFi de la placa</h3>
+  <div class="fld"><label for="s-wifi_ssid">Nombre (SSID)</label><input id="s-wifi_ssid" maxlength="32" autocomplete="off"></div>
+  <div class="fld"><label for="s-wifi_clave">Clave nueva</label>
+    <input id="s-wifi_clave" type="password" maxlength="63" autocomplete="new-password" placeholder="8 a 63">
+    <div class="hint" id="h-wifi"></div></div>
+  <button id="b-set-wifi" class="btn sec" type="button" style="width:100%">GUARDAR WIFI</button>
+
+  <div id="set-msg" class="msg"></div>
+  <button id="b-fabrica" class="btn sec" type="button" style="width:100%;margin-top:14px">AJUSTES DE FÁBRICA</button>
+  </details>
 </section>
 </main>
 <footer>
@@ -256,6 +315,7 @@ function renderState(st) {
                         : "ESCRITURA BLOQUEADA · DIP ESCRITURA apagado";
   // portadora
   $("car").classList.toggle("on", !!H.portadora);
+  $("car-t").textContent = H.portadora && H.nivel_mvpp ? `PORTADORA ${H.nivel_mvpp} mVpp` : "PORTADORA";
   // modo
   const alim = L.modo === "ALIMENTAR";
   $("b-lazo").classList.toggle("sel", !alim);
@@ -575,6 +635,173 @@ async function tickPv() {
   const r = await api(`/api/pv?addr=${S.sel}`);
   if (r.ok && r.j.dir === S.sel) renderPv(r.j);
 }
+// ------------------------------------------------------------ ajustes y calibración (S4)
+const CAL_PASO = { midiendo_1: "midiendo el punto 1…", esperando: "", midiendo_2: "midiendo el punto 2…" };
+function renderCal(c) {
+  S.cal = c;
+  const A = c.actual || {};
+  $("cal-act").textContent = A.de_fabrica ? "Calibración de fábrica (ganancia 1, offset 0)." :
+    `mA: ganancia ${fmt(A.ma_ganancia, 5)}, offset ${A.ma_offset >= 0 ? "+" : ""}${fmt(A.ma_offset, 4)} mA · ` +
+    `V: ganancia ${fmt(A.v_ganancia, 5)}, offset ${A.v_offset >= 0 ? "+" : ""}${fmt(A.v_offset, 3)} V`;
+  const M = c.medicion || {};
+  $("cal-med").textContent = M.ok ? `La placa mide ahora: ${fmt(M.ma, 3)} mA (sin calibrar ${fmt(M.ma_crudo, 3)}) · ` +
+    `${fmt(M.v, 2)} V (sin calibrar ${fmt(M.v_crudo, 2)})` : "Sin medición (ADS1115)";
+  const b = $("b-cal"), x = $("b-cal-x");
+  if (!c.activa) { b.textContent = "MEDIR PUNTO 1"; b.disabled = false; x.disabled = true; }
+  else if (c.paso === "esperando") {
+    b.textContent = "MEDIR PUNTO 2"; b.disabled = false; x.disabled = false;
+    $("cal-tipo").value = c.tipo; $("cal-r1").value = c.ref1; $("cal-r2").value = c.ref2;
+  } else { b.textContent = `${CAL_PASO[c.paso]} (${c.lecturas}/${c.de})`; b.disabled = true; x.disabled = false; }
+  ["cal-tipo", "cal-r1", "cal-r2"].forEach(i => { $(i).disabled = !!c.activa; });
+  const m = c.mensaje && c.mensaje.texto;
+  const cm = $("cal-msg");
+  if (m && c.mensaje.seq !== S.calSeq0) {
+    cm.textContent = "[cal] " + m;
+    cm.className = "msg " + (/guardada/.test(m) ? "ok" : /cancelada|no se/.test(m) ? "error" : "aviso");
+  }
+}
+async function tickCal() {
+  if (!$("aj").open) return;
+  const st = S.st && S.st.cal;
+  if (S.cal && st && !st.activa && !S.cal.activa && st.seq === S.calLastSeq && Date.now() - S.calT < 2000) return;
+  S.calT = Date.now();
+  const r = await api("/api/cal");
+  if (r.ok) { renderCal(r.j); if (st) S.calLastSeq = st.seq; }
+}
+$("b-cal").onclick = async () => {
+  const c = S.cal || {};
+  let r;
+  if (!c.activa) {
+    const num = v => parseFloat(String(v).replace(",", "."));
+    const tipo = $("cal-tipo").value, r1 = num($("cal-r1").value), r2 = num($("cal-r2").value);
+    if (!isFinite(r1) || !isFinite(r2)) { $("cal-msg").className = "msg error"; $("cal-msg").textContent = "Escribe las lecturas del patrón."; return; }
+    if (!confirm(`Calibrar ${tipo === "ma" ? "mA" : "V"}: el lazo debe estar AHORA en el punto 1 (${r1} ${tipo === "ma" ? "mA" : "V"} en el patrón). ¿Medir?`)) return;
+    S.calSeq0 = c.mensaje ? c.mensaje.seq : 0;
+    r = await api("/api/cal", { accion: "iniciar", tipo, ref1: r1, ref2: r2 });
+  } else {
+    if (!confirm(`Lleva el lazo al punto 2 (${c.ref2} ${c.tipo === "ma" ? "mA" : "V"} en el patrón). ¿Ya está? ¿Medir?`)) return;
+    r = await api("/api/cal", { accion: "siguiente" });
+  }
+  if (!r.ok) { $("cal-msg").className = "msg error"; $("cal-msg").textContent = r.j.error || "no se pudo"; }
+  else renderCal(r.j);
+};
+$("b-cal-x").onclick = async () => { const r = await api("/api/cal", { accion: "cancelar" }); if (r.ok) renderCal(r.j); };
+$("b-cal-borrar").onclick = async () => {
+  if (!confirm("¿Volver a la calibración de fábrica de mA y V (ganancia 1, offset 0)?")) return;
+  const r = await api("/api/cal", { accion: "borrar" });
+  $("cal-msg").className = "msg " + (r.ok ? "ok" : "error");
+  $("cal-msg").textContent = r.ok ? "Calibración de fábrica guardada." : (r.j.error || "no se pudo");
+  if (r.ok) renderCal(r.j);
+};
+
+function renderLevel(L) {
+  const v = L.resultado, d = $("nivel");
+  if (L.midiendo) { d.className = "msg"; d.textContent = "Midiendo…"; return; }
+  if (!v) { d.textContent = ""; return; }
+  d.className = "msg " + (v.pico_mvpp !== null && v.pico_mvpp < v.cd_on_mvpp ? "error" : "ok");
+  d.textContent = `Portadora ${v.portadora_pct} % del tiempo · ` +
+    (v.pico_mvpp !== null ? `pico ~${v.pico_mvpp} mVpp` : "sin portadora") +
+    (v.piso_mvpp !== null ? ` · piso de ruido ~${v.piso_mvpp} mVpp` : "") +
+    ` · umbrales ON ~${v.cd_on_mvpp} / OFF ~${v.cd_off_mvpp} mVpp`;
+}
+$("b-nivel").onclick = async () => {
+  const r = await api("/api/level", { s: 2 });
+  if (!r.ok) { $("nivel").className = "msg error"; $("nivel").textContent = r.j.error || "no se pudo"; return; }
+  renderLevel({ midiendo: true });
+  for (let i = 0; i < 20; i++) {
+    await sleep(500);
+    const g = await api("/api/level");
+    if (g.ok && !g.j.midiendo) { renderLevel(g.j); return; }
+  }
+};
+
+function renderSettings(a) {
+  S.aj = a;
+  const R = a.rangos || {};
+  for (const k of ["tx_amp", "dac_centro", "cd_on", "cd_off"]) {
+    const i = $("s-" + k);
+    if (document.activeElement !== i) i.value = a[k];
+    if (R[k]) { i.min = R[k][0]; i.max = R[k][1]; }
+  }
+  if (document.activeElement !== $("s-maestro")) $("s-maestro").value = a.maestro;
+  if (document.activeElement !== $("s-wifi_ssid")) $("s-wifi_ssid").value = a.wifi_ssid;
+  const M = a.mvpp || {}, F = a.fabrica || {};
+  $("h-tx_amp").textContent = `${R.tx_amp ? R.tx_amp.join("–") : ""} cuentas · ~${M.tx_250_ohm} mVpp sobre 250 Ω · fábrica ${F.tx_amp}`;
+  $("h-dac_centro").textContent = `${R.dac_centro ? R.dac_centro.join("–") : ""} · reposo del DAC ≈ 1.32 V · fábrica ${F.dac_centro}`;
+  $("h-cd_on").textContent = `${R.cd_on ? R.cd_on.join("–") : ""} cuentas · ~${M.cd_on} mVpp en el lazo · fábrica ${F.cd_on}`;
+  $("h-cd_off").textContent = `al menos ${R.cd_separacion} abajo de ON · ~${M.cd_off} mVpp · fábrica ${F.cd_off}`;
+  const h = $("h-wifi");
+  h.textContent = a.wifi_clave_de_fabrica ? "La clave es la DE FÁBRICA: cámbiala. Se aplica al reiniciar la placa."
+                                          : "Clave configurada (no se muestra). Se aplica al reiniciar la placa.";
+  h.style.color = a.wifi_clave_de_fabrica ? "var(--warn)" : "";
+}
+async function saveSettings(body) {
+  const m = $("set-msg");
+  const r = await api("/api/settings", body);
+  if (r.ok) {
+    renderSettings(r.j);
+    m.className = "msg " + (r.j.guardado ? "ok" : "aviso");
+    m.textContent = r.j.guardado ? "Guardado y aplicado." : "Aplicado, pero NO se pudo guardar: se pierde al reiniciar.";
+  } else { m.className = "msg error"; m.textContent = r.j.error || "no se pudo guardar"; }
+  return r.ok;
+}
+$("b-set-modem").onclick = async () => {
+  const b = {};
+  for (const k of ["tx_amp", "dac_centro", "cd_on", "cd_off"]) b[k] = parseInt($("s-" + k).value, 10);
+  b.maestro = $("s-maestro").value;
+  if (b.maestro === "primario" && (!S.aj || S.aj.maestro !== "primario") &&
+      !confirm("Como maestro PRIMARIO la placa compite con el DCS/PLC por el lazo. Úsalo solo en banco o si no hay otro maestro primario conectado. ¿Continuar?")) return;
+  await saveSettings(b);
+};
+$("b-set-wifi").onclick = async () => {
+  const b = { wifi_ssid: $("s-wifi_ssid").value };
+  const c = $("s-wifi_clave").value;
+  if (c) b.wifi_clave = c;
+  if (await saveSettings(b)) $("s-wifi_clave").value = "";
+};
+$("b-fabrica").onclick = async () => {
+  if (!confirm("¿Volver a los ajustes de fábrica (módem, maestro y WiFi)? La calibración de mA y V no cambia.")) return;
+  const r = await api("/api/settings/fabrica", {});
+  if (r.ok) { renderSettings(r.j); $("set-msg").className = "msg ok"; $("set-msg").textContent = "Ajustes de fábrica."; }
+};
+$("aj").addEventListener("toggle", async () => {
+  if (!$("aj").open) return;
+  const r = await api("/api/settings");
+  if (r.ok) renderSettings(r.j);
+  const l = await api("/api/level");
+  if (l.ok) renderLevel(l.j);
+  S.calT = 0;
+  await tickCal();
+});
+
+// bitácora: con la fecha y hora del teléfono (la placa no tiene reloj)
+const two = n => String(n).padStart(2, "0");
+const stamp = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+$("b-bitacora").onclick = async () => {
+  const st = await api("/api/state");
+  if (!st.ok) return;
+  const now = Date.now(), tPlaca = st.j.t;
+  let since = 0, lines = [], lost = 0;
+  for (let i = 0; i < 20; i++) {
+    const r = await api(`/api/log?since=${since}`);
+    if (!r.ok) break;
+    lost += r.j.perdidas || 0;
+    lines = lines.concat(r.j.lineas || []);
+    since = r.j.seq;
+    if (!r.j.mas) break;
+  }
+  const head = [`Bitacora HART DIY ${st.j.version} (nucleo ${st.j.nucleo})`, `Descargada: ${stamp(new Date(now))} (hora del telefono)`];
+  if (lost) head.push(`(${lost} lineas mas viejas ya no estaban en la placa)`);
+  const body = lines.map(l => `${stamp(new Date(now - (tPlaca - l.t)))}  ${l.texto}`);
+  const blob = new Blob([head.concat([""], body).join("\r\n") + "\r\n"], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  const d = new Date(now);
+  a.href = URL.createObjectURL(blob);
+  a.download = `bitacora_hart_${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}_${two(d.getHours())}${two(d.getMinutes())}.txt`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+
 async function loop() {
   for (;;) {
     const t = Date.now();
@@ -583,6 +810,7 @@ async function loop() {
     await tickDevice();
     await pullLog();
     await pullFrames();
+    await tickCal();
     await sleep(Math.max(60, 300 - (Date.now() - t)));
   }
 }

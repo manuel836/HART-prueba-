@@ -32,6 +32,12 @@ bool ModemTools::can_start_(bool transmits) {
   return true;
 }
 
+bool ModemTools::apply_modem(uint8_t dac_center, uint8_t dac_amplitude, uint16_t cd_on, uint16_t cd_off) {
+  cd_on_ = cd_on;
+  cd_off_ = cd_off;
+  return phy_.set_modem(dac_center, dac_amplitude, cd_on, cd_off);
+}
+
 bool ModemTools::live_loop_() const {
   if (!loop_ || !meas_ || loop_->powered()) return false;
   hart::LoopMeasurement m;
@@ -165,16 +171,26 @@ void ModemTools::tick(uint32_t now) {
       else { ticks_quiet_++; floor_acc_ += a; }
       if ((int32_t)(now - t_end_) < 0) return;
       float s = (float)(now - t_start_) / 1000.0f;
-      con_.printf("[modem] nivel (%.1f s): portadora %lu %% del tiempo", s,
-                  (unsigned long)(ticks_ ? 100u * ticks_cd_ / ticks_ : 0u));
-      if (ticks_cd_) con_.printf("; pico %.0f cuentas (~%.0f mVpp en el lazo)", peak_, counts_to_mvpp(peak_));
+      LevelResult r;
+      r.valid = true;
+      r.seq = level_.seq + 1;
+      r.t = now;
+      r.ms = now - t_start_;
+      r.carrier_pct = (uint8_t)(ticks_ ? 100u * ticks_cd_ / ticks_ : 0u);
+      r.has_peak = ticks_cd_ > 0;
+      r.peak_counts = peak_;
+      r.has_floor = ticks_quiet_ > 0;
+      r.floor_counts = ticks_quiet_ ? (float)(floor_acc_ / ticks_quiet_) : 0.0f;
+      r.cd_on = cd_on_;
+      r.cd_off = cd_off_;
+      level_ = r;
+      con_.printf("[modem] nivel (%.1f s): portadora %u %% del tiempo", s, (unsigned)r.carrier_pct);
+      if (r.has_peak) con_.printf("; pico %.0f cuentas (~%.0f mVpp en el lazo)", peak_, counts_to_mvpp(peak_));
       else con_.write("; sin portadora");
-      if (ticks_quiet_) {
-        float fl = (float)(floor_acc_ / ticks_quiet_);
-        con_.printf("; piso de ruido %.0f cuentas (~%.0f mVpp)", fl, counts_to_mvpp(fl));
-      }
-      con_.printf("; umbrales ON %u / OFF %u cuentas (~%.0f / %.0f mVpp)\n", (unsigned)HART_CD_ON_COUNTS,
-                  (unsigned)HART_CD_OFF_COUNTS, counts_to_mvpp(HART_CD_ON_COUNTS), counts_to_mvpp(HART_CD_OFF_COUNTS));
+      if (r.has_floor)
+        con_.printf("; piso de ruido %.0f cuentas (~%.0f mVpp)", r.floor_counts, counts_to_mvpp(r.floor_counts));
+      con_.printf("; umbrales ON %u / OFF %u cuentas (~%.0f / %.0f mVpp)\n", (unsigned)cd_on_, (unsigned)cd_off_,
+                  counts_to_mvpp(cd_on_), counts_to_mvpp(cd_off_));
       op_ = Op::NONE;
       return;
     }

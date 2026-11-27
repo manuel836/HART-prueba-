@@ -211,6 +211,61 @@ bool body_get_bool(const char* body, const char* key, bool& out) {
   return false;
 }
 
+bool body_get_text(const char* body, const char* key, char* out, size_t max) {
+  const char* v = body_value(body, key);
+  if (!v || !max) return false;
+  size_t k = 0;
+  if (*v != '"') {                         // número, true, false
+    while (v[k] && v[k] != ',' && v[k] != '}' && v[k] != ']' && v[k] != ' ' && v[k] != '\r' && v[k] != '\n') {
+      if (k + 1 >= max) return false;
+      out[k] = v[k];
+      k++;
+    }
+    out[k] = '\0';
+    return k > 0;
+  }
+  for (const char* p = v + 1; *p; p++) {
+    char c = *p;
+    if (c == '"') { out[k] = '\0'; return true; }
+    if (c == '\\') {
+      p++;
+      switch (*p) {
+        case '"': c = '"'; break;
+        case '\\': c = '\\'; break;
+        case '/': c = '/'; break;
+        case 'n': c = '\n'; break;
+        case 't': c = '\t'; break;
+        case 'u': {
+          unsigned cp = 0;
+          for (int i = 0; i < 4; i++) {
+            char h = *++p;
+            int d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+            if (d < 0) return false;
+            cp = cp * 16 + (unsigned)d;
+          }
+          if (cp == 0 || cp > 0x7F) return false;
+          c = (char)cp;
+          break;
+        }
+        default: return false;
+      }
+    }
+    if (k + 1 >= max) return false;
+    out[k++] = c;
+  }
+  return false;                            // cadena sin cerrar
+}
+
+bool body_get_float(const char* body, const char* key, float& out) {
+  char t[32];
+  if (!body_get_text(body, key, t, sizeof t)) return false;
+  char* end = nullptr;
+  double d = strtod(t, &end);
+  if (end == t || *end != '\0' || !isfinite(d)) return false;
+  out = (float)d;
+  return true;
+}
+
 bool body_get_uint(const char* body, const char* key, uint32_t max_value, uint32_t& out) {
   const char* v = body_value(body, key);
   if (!v) return false;

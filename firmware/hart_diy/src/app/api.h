@@ -13,10 +13,18 @@
 //   GET  /api/pv?addr=N            lectura EN VIVO: la empieza o la renueva y da lo último
 //   POST /api/sniff  {"on":bool}   modo escucha (la placa no transmite)
 //   GET  /api/sniff?since=S        tramas oídas en el lazo, descritas
-//   GET  /api/log?since=S          los mismos mensajes que la CLI
+//   GET  /api/log?since=S          los mismos mensajes que la CLI (40 por respuesta; "mas")
+//   GET  /api/log?fmt=txt          la bitácora como archivo de texto (descarga)
 //   GET  /api/stats                estadísticas del maestro y de la lectura en vivo
 //   POST /api/stop                 cancela la operación HART en curso
 //   GET  /api/export?fmt=json|csv[&addr=N]   inventario (descarga)
+//   GET  /api/settings             ajustes (nunca la clave del WiFi) y sus rangos       (S4)
+//   POST /api/settings {...}       cambia uno o varios: todo o nada; 400 con el porqué  (S4)
+//   POST /api/settings/fabrica     valores de fábrica (la calibración no cambia)        (S4)
+//   GET  /api/cal                  calibración de 2 puntos: paso, valores y último aviso (S4)
+//   POST /api/cal {"accion":"iniciar","tipo":"ma"|"v","ref1":4,"ref2":20}
+//                 {"accion":"siguiente"|"cancelar"|"borrar"}                          (S4)
+//   GET  /api/level / POST /api/level {"s":2}   nivel de la señal en mVpp           (S4)
 //
 // SOLO LECTURA: no hay ninguna ruta que mande una escritura HART (llegan en S5, por
 // hart::check_write() y hart::WriteSession). Las lecturas HART que lanza un GET son
@@ -74,6 +82,13 @@ private:
   void stats_(HttpResponse& r);
   void stop_(HttpResponse& r);
   void export_(const HttpRequest& q, HttpResponse& r);
+  void log_txt_(HttpResponse& r);
+  void settings_obj_(JsonOut& j);
+  void settings_post_(const HttpRequest& q, HttpResponse& r);
+  void cal_obj_(JsonOut& j);
+  void cal_post_(const HttpRequest& q, HttpResponse& r);
+  void level_obj_(JsonOut& j);
+  void level_post_(const HttpRequest& q, HttpResponse& r);
 
   // Ayudas
   bool addr_arg_(const HttpRequest& q, HttpResponse& r, uint8_t& poll);

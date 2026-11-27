@@ -29,6 +29,25 @@ public:
   void register_commands(Cli& cli);
   void tick(uint32_t now);
   bool busy() const { return op_ != Op::NONE || cap_active_ || tone_active_; }
+  bool level_running() const { return op_ == Op::LEVEL; }
+  float carrier_amplitude() const { return phy_.carrier_amplitude(); }   // cuentas pico, ahora
+
+  // Ajustes del módem (S4): los pasa a la PHY y guarda los umbrales para 'level'.
+  // false si la PHY no los usa (modo bytes): se guardan igual.
+  bool apply_modem(uint8_t dac_center, uint8_t dac_amplitude, uint16_t cd_on, uint16_t cd_off);
+  uint16_t cd_on() const { return cd_on_; }
+  uint16_t cd_off() const { return cd_off_; }
+
+  // Último resultado de 'level' (para la API)
+  struct LevelResult {
+    bool     valid = false;
+    uint32_t seq = 0, t = 0, ms = 0;
+    uint8_t  carrier_pct = 0;
+    bool     has_peak = false, has_floor = false;
+    float    peak_counts = 0, floor_counts = 0;
+    uint16_t cd_on = 0, cd_off = 0;
+  };
+  const LevelResult& last_level() const { return level_; }
 
   // Para pruebas y para la API
   bool start_level(uint32_t ms);
@@ -77,6 +96,9 @@ private:
   uint32_t cap_n_ = 0, cap_done_ = 0;
   uint16_t line_[16];
   uint8_t line_n_ = 0;
+  // umbrales vigentes y último nivel
+  uint16_t cd_on_ = HART_CD_ON_COUNTS, cd_off_ = HART_CD_OFF_COUNTS;
+  LevelResult level_;
   // selftest
   uint32_t st_n_ = 0, st_done_ = 0, st_ok_ = 0, st_bad_ = 0, st_none_ = 0;
   bool st_waiting_ = false;

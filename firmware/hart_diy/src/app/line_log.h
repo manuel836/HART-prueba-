@@ -1,12 +1,14 @@
 // line_log.h — Bitácoras de texto de tamaño fijo para la web (S3):
 //
-//   LineLog     anillo con las últimas CAP líneas, cada una con número de secuencia y hora.
+//   LineLog     anillo con las últimas líneas, cada una con número de secuencia y hora.
 //               La página pide "lo que haya después de la secuencia N" (/api/log, /api/sniff).
+//               LineLogN<N> trae su propio espacio para N líneas (mensajes: 128, tramas: 32).
 //   LogConsole  hal::Console que reenvía todo a la consola real (Serial / stdout) y además
 //               guarda cada línea completa en un LineLog. Así la web muestra TAL CUAL los
 //               mismos mensajes accionables que la CLI (loop_event_text(), pistas, etc.).
 //
-// Sin memoria dinámica: en el ESP32 cada LineLog ocupa CAP × (LEN + 12) bytes (~8 KB).
+// Sin memoria dinámica: en el ESP32 cada LineLogN<N> ocupa N × (LEN + 12) bytes (32 KB
+// para los 128 mensajes, 8 KB para las 32 tramas).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -17,7 +19,6 @@ namespace app {
 
 class LineLog {
 public:
-  static const int CAP = 32;
   static const int LEN = 248;
   struct Line {
     uint32_t seq;      // 1, 2, 3... (0 = vacía)
@@ -32,13 +33,31 @@ public:
   // La línea con ese número, o nullptr si ya se sobrescribió o no existe.
   const Line* get(uint32_t seq) const;
   // La más vieja que sigue guardada (0 si no hay ninguna).
-  uint32_t oldest() const { return seq_ == 0 ? 0 : (seq_ > (uint32_t)CAP ? seq_ - CAP + 1 : 1); }
+  uint32_t oldest() const { return seq_ == 0 ? 0 : (seq_ > (uint32_t)cap_ ? seq_ - (uint32_t)cap_ + 1 : 1); }
+  int capacity() const { return cap_; }
   void clear() { seq_ = 0; }
 
+protected:
+  LineLog(Line* storage, int cap) : lines_(storage), cap_(cap) {}
+
 private:
-  Line lines_[CAP];
+  LineLog(const LineLog&) = delete;
+  LineLog& operator=(const LineLog&) = delete;
+  Line* lines_;
+  int cap_;
   uint32_t seq_ = 0;
 };
+
+template <int N>
+class LineLogN : public LineLog {
+public:
+  LineLogN() : LineLog(storage_, N) {}
+private:
+  Line storage_[N];
+};
+
+typedef LineLogN<128> MessageLog;   // la bitácora de mensajes (descargable desde la web)
+typedef LineLogN<32> FrameLog;      // las últimas tramas oídas (panel de escucha)
 
 class LogConsole : public hal::Console {
 public:

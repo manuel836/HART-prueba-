@@ -20,6 +20,7 @@
 #include <deque>
 #include <memory>
 #include <vector>
+#include "../firmware/hart_diy/config.h"
 #include "../tests/sim_channel.h"
 #include "canal_hart.h"
 
@@ -54,6 +55,7 @@ public:
   size_t read_capture(uint16_t* dst, size_t max) override;
   bool capturing() override { return cap_falta_ > 0; }
   bool start_tone(uint16_t hz, uint32_t ms) override;
+  bool set_modem(uint8_t dac_center, uint8_t dac_amplitude, uint16_t cd_on, uint16_t cd_off) override;
 
   // PhySim
   void reiniciar() override;
@@ -79,11 +81,17 @@ private:
   };
   void nuevo_gen_(int quien, const uint8_t* b, size_t n);
   void configurar_rx_();
+  void aplicar_modem_();             // los ajustes pendientes, con el lazo y el TX en reposo
   double gauss_();                 // Box-Muller por pares (la mitad de log/sqrt por muestra)
 
   BusHart& bus_;
   int id_ = 0, id_dcs_ = -1;
   double z_rx_ = 290, tx_gan_ = 0.443;
+
+  // Ajustes del módem (S4): se aplican en reposo (FskRx::configure reinicia el demodulador)
+  uint8_t centro_ = HART_DAC_CENTER, amp_ = HART_DAC_AMPLITUDE;
+  uint16_t cd_on_ = HART_CD_ON_COUNTS, cd_off_ = HART_CD_OFF_COUNTS;
+  bool modem_pend_ = false;
 
   // Nuestro transmisor (ESP32)
   hart::FskTx tx_;

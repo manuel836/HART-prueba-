@@ -101,7 +101,38 @@ void Api::handle(const HttpRequest& q, HttpResponse& r) {
     if (post) { sniff_post_(q, r); return; }
     if (only(get, "GET, POST")) log_get_(q, r, frames_, "tramas");
   } else if (strcmp(a, "log") == 0) {
-    if (only(get, "GET")) log_get_(q, r, messages_, "lineas");
+    if (!only(get, "GET")) return;
+    char f[8] = "";
+    if (q.query && strstr(q.query, "fmt=") && query_get(q.query, "fmt", f, sizeof f) && strcmp(f, "txt") == 0) log_txt_(r);
+    else log_get_(q, r, messages_, "lineas");
+  } else if (strcmp(a, "settings") == 0) {
+    if (post) { settings_post_(q, r); return; }
+    if (!only(get, "GET, POST")) return;
+    j.begin_obj();
+    settings_obj_(j);
+    j.end_obj();
+    finish_json_(j, r);
+  } else if (strcmp(a, "settings/fabrica") == 0) {
+    if (!only(post, "POST")) return;
+    bool ok = app_.factory_settings();
+    j.begin_obj().key("guardado").boolean(ok);
+    settings_obj_(j);
+    j.end_obj();
+    finish_json_(j, r);
+  } else if (strcmp(a, "cal") == 0) {
+    if (post) { cal_post_(q, r); return; }
+    if (!only(get, "GET, POST")) return;
+    j.begin_obj();
+    cal_obj_(j);
+    j.end_obj();
+    finish_json_(j, r);
+  } else if (strcmp(a, "level") == 0) {
+    if (post) { level_post_(q, r); return; }
+    if (!only(get, "GET, POST")) return;
+    j.begin_obj();
+    level_obj_(j);
+    j.end_obj();
+    finish_json_(j, r);
   } else if (strcmp(a, "stats") == 0) {
     if (only(get, "GET")) stats_(r);
   } else if (strcmp(a, "stop") == 0) {
@@ -210,6 +241,9 @@ void Api::hart_obj_(JsonOut& j) {
       .key("escucha").boolean(s->sniffing())
       .key("op").str(s->op_name())
       .key("maestro").str(s->master().primary() ? "primario" : "secundario");
+  j.key("nivel_mvpp");
+  if (s->master().carrier() && app_.modem()) j.num(ModemTools::counts_to_mvpp(app_.modem()->carrier_amplitude()), 0);
+  else j.null();
   j.key("scan").begin_obj().key("activo").boolean(sc).key("dir").integer(cur).key("hasta").integer(last).end_obj();
   j.key("mensaje").begin_obj().key("seq").integer((long)s->message_seq()).key("texto").str(s->last_message()).end_obj();
   j.key("en_vivo");
@@ -232,6 +266,13 @@ void Api::state_(JsonOut& j) {
       .key("disponible").boolean(false)       // S3: la placa solo lee (las escrituras llegan en S5)
       .end_obj();
   hart_obj_(j);
+  j.key("cal").begin_obj()
+      .key("activa").boolean(app_.calibrating())
+      .key("seq").integer((long)app_.cal_message_seq())
+      .end_obj();
+  j.key("ajustes").begin_obj()
+      .key("wifi_clave_de_fabrica").boolean(app_.settings().default_pass())
+      .end_obj();
   j.key("log_seq").integer(messages_ ? (long)messages_->seq() : 0L);
   j.key("tramas_seq").integer(frames_ ? (long)frames_->seq() : 0L);
   j.end_obj();
@@ -503,9 +544,14 @@ void Api::log_get_(const HttpRequest& q, HttpResponse& r, LineLog* log, const ch
   uint32_t first = since + 1, oldest = log->oldest();
   uint32_t lost = (oldest && first < oldest) ? oldest - first : 0;
   if (first < oldest) first = oldest;
-  j.key("seq").integer((long)log->seq()).key("perdidas").integer((long)lost);
+  // hasta MAX_LINES por respuesta (caben en el búfer aunque sean largas); "mas": pedir otra vez
+  static const uint32_t MAX_LINES = 40;
+  uint32_t last = log->seq();
+  bool more = first && last >= first && last - first + 1 > MAX_LINES;
+  if (more) last = first + MAX_LINES - 1;
+  j.key("seq").integer((long)(more ? last : log->seq())).key("perdidas").integer((long)lost).key("mas").boolean(more);
   j.key(name).begin_arr();
-  for (uint32_t k = first; k && k <= log->seq(); k++) {
+  for (uint32_t k = first; k && k <= last; k++) {
     const LineLog::Line* l = log->get(k);
     if (!l) continue;
     j.begin_obj().key("seq").integer((long)l->seq).key("t").integer((long)l->t);
@@ -555,6 +601,214 @@ void Api::stop_(HttpResponse& r) {
   JsonOut j(buf_, cap_);
   j.begin_obj().key("ok").boolean(true).key("habia_operacion").boolean(had).end_obj();
   finish_json_(j, r);
+}
+
+// ----------------------------------------------------------- bitácora (S4)
+void Api::log_txt_(HttpResponse& r) {
+  if (!messages_ || messages_->seq() == 0) { error_(r, 404, "la bitacora esta vacia"); return; }
+  // de la más nueva a la más vieja: cuántas caben en el búfer (la descarga no se pagina)
+  const size_t head = 400, per = 24;
+  size_t room = cap_ > head ? cap_ - head : 0, used = 0;
+  uint32_t first = messages_->seq();
+  for (uint32_t k = messages_->seq(); k >= messages_->oldest() && k > 0; k--) {
+    const LineLog::Line* l = messages_->get(k);
+    if (!l) break;
+    size_t need = strlen(l->text) + per;
+    if (used + need > room) break;
+    used += need;
+    first = k;
+  }
+  size_t n = 0;
+  auto put = [&](const char* fmt, ...) {
+    if (n >= cap_) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int k = vsnprintf(buf_ + n, cap_ - n, fmt, ap);
+    va_end(ap);
+    if (k > 0) n += (size_t)k < cap_ - n ? (size_t)k : cap_ - n - 1;
+  };
+  put("Bitacora HART DIY %s (nucleo %s). t = segundos desde que arranco la placa.\r\n", HART_DIY_APP_VERSION,
+      HART_CORE_VERSION);
+  uint32_t omit = first - messages_->oldest();
+  if (omit) put("(se omiten %lu lineas viejas: no caben en una descarga)\r\n", (unsigned long)omit);
+  for (uint32_t k = first; k <= messages_->seq(); k++) {
+    const LineLog::Line* l = messages_->get(k);
+    if (l) put("t=%10.3f  %s\r\n", (double)l->t / 1000.0, l->text);
+  }
+  r.status = 200;
+  r.content_type = "text/plain; charset=utf-8";
+  r.filename = "bitacora_hart.txt";
+  r.data = buf_;
+  r.len = n;
+}
+
+// ------------------------------------------------------------ ajustes (S4)
+void Api::settings_obj_(JsonOut& j) {
+  const Settings& s = app_.settings();
+  j.key("tx_amp").integer(s.tx_amp)
+      .key("dac_centro").integer(s.dac_center)
+      .key("cd_on").integer(s.cd_on)
+      .key("cd_off").integer(s.cd_off)
+      .key("maestro").str(s.primary ? "primario" : "secundario")
+      .key("wifi_ssid").str(s.wifi_ssid)
+      .key("wifi_clave_de_fabrica").boolean(s.default_pass())   // la clave NUNCA sale de la placa
+      .key("aplicado").boolean(app_.settings_applied());
+  j.key("mvpp").begin_obj()
+      .key("tx_250_ohm").num(s.tx_amp * SET_TX_MVPP_PER_COUNT, 0)
+      .key("cd_on").num(ModemTools::counts_to_mvpp(s.cd_on), 0)
+      .key("cd_off").num(ModemTools::counts_to_mvpp(s.cd_off), 0)
+      .end_obj();
+  j.key("rangos").begin_obj()
+      .key("tx_amp").begin_arr().integer(SET_TX_AMP_MIN).integer(SET_TX_AMP_MAX).end_arr()
+      .key("dac_centro").begin_arr().integer(SET_DAC_CENTER_MIN).integer(SET_DAC_CENTER_MAX).end_arr()
+      .key("cd_on").begin_arr().integer(SET_CD_ON_MIN).integer(SET_CD_ON_MAX).end_arr()
+      .key("cd_off").begin_arr().integer(SET_CD_OFF_MIN).integer(SET_CD_ON_MAX - SET_CD_GAP).end_arr()
+      .key("cd_separacion").integer(SET_CD_GAP)
+      .key("wifi_clave").begin_arr().integer(SET_PASS_MIN).integer(SET_PASS_MAX).end_arr()
+      .end_obj();
+  j.key("fabrica").begin_obj()
+      .key("tx_amp").integer(HART_DAC_AMPLITUDE).key("dac_centro").integer(HART_DAC_CENTER)
+      .key("cd_on").integer(HART_CD_ON_COUNTS).key("cd_off").integer(HART_CD_OFF_COUNTS)
+      .key("maestro").str(HART_PRIMARY_MASTER ? "primario" : "secundario").key("wifi_ssid").str(WIFI_AP_SSID)
+      .end_obj();
+}
+
+void Api::settings_post_(const HttpRequest& q, HttpResponse& r) {
+  Settings s = app_.settings();
+  char val[96], why[200];
+  int found = 0;
+  for (int i = 0; i < N_SETTING_KEYS; i++) {
+    const char* k = SETTING_KEYS[i];
+    char quoted[24];
+    snprintf(quoted, sizeof quoted, "\"%s\"", k);
+    if (!q.body || !strstr(q.body, quoted)) continue;
+    if (!body_get_text(q.body, k, val, sizeof val)) { error_(r, 400, "valor invalido para %s", k); return; }
+    if (!settings_set(s, k, val, why, sizeof why)) { error_(r, 400, "%s", why); return; }
+    found++;
+  }
+  if (!found) {
+    error_(r, 400, "no hay ajustes en el cuerpo (tx_amp, dac_centro, cd_on, cd_off, maestro, wifi_ssid, wifi_clave)");
+    return;
+  }
+  bool saved = false;
+  if (!app_.update_settings(s, saved, why, sizeof why)) { error_(r, 400, "%s", why); return; }
+  JsonOut j(buf_, cap_);
+  j.begin_obj().key("guardado").boolean(saved).key("cambiados").integer(found);
+  settings_obj_(j);
+  j.end_obj();
+  finish_json_(j, r);
+}
+
+// --------------------------------------------------------- calibración (S4)
+void Api::cal_obj_(JsonOut& j) {
+  App::CalView v = app_.cal_view();
+  const hart::MeasCal& k = app_.meas().cal();
+  bool active = v.kind != App::CalKind::NO_CAL;
+  j.key("activa").boolean(active);
+  j.key("tipo");
+  if (active) j.str(v.kind == App::CalKind::CURRENT ? "ma" : "v"); else j.null();
+  j.key("paso");
+  if (!active) j.null();
+  else j.str(v.step == App::CalStep::CAPTURE_1 ? "midiendo_1" : v.step == App::CalStep::WAIT_USER ? "esperando" : "midiendo_2");
+  j.key("ref1");
+  if (active) j.num(v.ref1, 3); else j.null();
+  j.key("ref2");
+  if (active) j.num(v.ref2, 3); else j.null();
+  j.key("crudo1");
+  if (active && v.step != App::CalStep::CAPTURE_1) j.num(v.raw1, 4); else j.null();
+  j.key("lecturas").integer(v.n).key("de").integer(v.need);
+  j.key("actual").begin_obj()
+      .key("ma_ganancia").num(k.ma_gain, 5).key("ma_offset").num(k.ma_offset, 4)
+      .key("v_ganancia").num(k.v_gain, 5).key("v_offset").num(k.v_offset, 3)
+      .key("de_fabrica").boolean(k.ma_gain == 1.0f && k.ma_offset == 0.0f && k.v_gain == 1.0f && k.v_offset == 0.0f)
+      .end_obj();
+  j.key("mensaje").begin_obj().key("seq").integer((long)app_.cal_message_seq()).key("texto").str(app_.cal_message()).end_obj();
+  // lo que mide la placa ahora, sin calibrar y calibrado (para comparar con el patrón)
+  hart::LoopMeasurement m;
+  bool ok = app_.meas().get(m);
+  j.key("medicion").begin_obj().key("ok").boolean(ok);
+  if (ok) {
+    j.key("ma").num(m.loop_ma, 4).key("ma_crudo").num(app_.meas().raw_ma(), 4)
+        .key("v").num(m.terminal_v, 3).key("v_crudo").num(app_.meas().raw_v(), 3);
+  }
+  j.end_obj();
+}
+
+void Api::cal_post_(const HttpRequest& q, HttpResponse& r) {
+  char acc[16] = "", why[220];
+  if (!body_get_text(q.body, "accion", acc, sizeof acc)) {
+    error_(r, 400, "falta \"accion\": iniciar | siguiente | cancelar | borrar");
+    return;
+  }
+  int status = 200;
+  if (strcmp(acc, "iniciar") == 0) {
+    char tipo[4] = "";
+    float r1 = 0, r2 = 0;
+    if (!body_get_text(q.body, "tipo", tipo, sizeof tipo) || (strcmp(tipo, "ma") != 0 && strcmp(tipo, "v") != 0)) {
+      error_(r, 400, "\"tipo\" debe ser \"ma\" o \"v\"");
+      return;
+    }
+    if (!body_get_float(q.body, "ref1", r1) || !body_get_float(q.body, "ref2", r2)) {
+      error_(r, 400, "faltan \"ref1\" y \"ref2\": las lecturas del patron en los 2 puntos");
+      return;
+    }
+    if (!app_.cal_begin(strcmp(tipo, "ma") == 0, r1, r2, why, sizeof why)) { error_(r, 409, "%s", why); return; }
+    status = 202;
+  } else if (strcmp(acc, "siguiente") == 0) {
+    if (!app_.cal_next(why, sizeof why)) { error_(r, 409, "%s", why); return; }
+    status = 202;
+  } else if (strcmp(acc, "cancelar") == 0) {
+    if (!app_.cal_cancel()) { error_(r, 409, "no hay calibracion en curso"); return; }
+  } else if (strcmp(acc, "borrar") == 0) {
+    if (!app_.cal_factory()) { error_(r, 500, "calibracion de fabrica aplicada, pero no se pudo guardar"); return; }
+  } else {
+    error_(r, 400, "accion desconocida '%s': iniciar | siguiente | cancelar | borrar", acc);
+    return;
+  }
+  JsonOut j(buf_, cap_);
+  j.begin_obj();
+  cal_obj_(j);
+  j.end_obj();
+  finish_json_(j, r, status);
+}
+
+// -------------------------------------------------------------- nivel (S4)
+void Api::level_obj_(JsonOut& j) {
+  ModemTools* m = app_.modem();
+  j.key("midiendo").boolean(m && m->level_running());
+  j.key("resultado");
+  if (!m || !m->last_level().valid) {
+    j.null();
+  } else {
+    const ModemTools::LevelResult& v = m->last_level();
+    j.begin_obj()
+        .key("seq").integer((long)v.seq).key("t").integer((long)v.t).key("ms").integer((long)v.ms)
+        .key("portadora_pct").integer(v.carrier_pct);
+    j.key("pico_mvpp");
+    if (v.has_peak) j.num(ModemTools::counts_to_mvpp(v.peak_counts), 0); else j.null();
+    j.key("pico_cuentas");
+    if (v.has_peak) j.num(v.peak_counts, 0); else j.null();
+    j.key("piso_mvpp");
+    if (v.has_floor) j.num(ModemTools::counts_to_mvpp(v.floor_counts), 0); else j.null();
+    j.key("piso_cuentas");
+    if (v.has_floor) j.num(v.floor_counts, 0); else j.null();
+    j.key("cd_on_mvpp").num(ModemTools::counts_to_mvpp(v.cd_on), 0)
+        .key("cd_off_mvpp").num(ModemTools::counts_to_mvpp(v.cd_off), 0)
+        .end_obj();
+  }
+}
+
+void Api::level_post_(const HttpRequest& q, HttpResponse& r) {
+  ModemTools* m = app_.modem();
+  if (!m) { error_(r, 409, "esta placa no tiene las pruebas del modem conectadas"); return; }
+  uint32_t s = 2;
+  if (q.body && strstr(q.body, "\"s\"") && !body_get_uint(q.body, "s", 10, s)) { error_(r, 400, "\"s\" va de 1 a 10 segundos"); return; }
+  if (s < 1) s = 1;
+  if (m->level_running()) { error_(r, 409, "ya se esta midiendo el nivel"); return; }
+  if (!m->start_level(s * 1000u)) { error_(r, 409, "hay una prueba del modem en curso (autoprueba)"); return; }
+  JsonOut j(buf_, cap_);
+  j.begin_obj().key("ok").boolean(true).key("ms").integer((long)(s * 1000u)).end_obj();
+  finish_json_(j, r, 202);
 }
 
 // ------------------------------------------------------------ inventario

@@ -33,6 +33,7 @@ sim/placa_virtual --escenario banco_hart7 --kv ajustes.json   # guarda la calibr
 sim/placa_virtual --script sim/pruebas/s1_enclavamientos.txt -v   # un guion, mostrando toda la salida
 sim/placa_virtual --escenario banco_hart7 --web 8080   # ademas sirve la pagina y la API (S3)
 make -C sim web-test                         # la API por HTTP en tiempo real (Python sin extras)
+make -C sim persistencia                     # ajustes y calibracion entre dos procesos (mismo --kv; parte de 'test')
 ```
 
 En la CLI funcionan los mismos comandos que en el ESP32 (`help`) y además los de
@@ -62,6 +63,10 @@ calibrar. `cal ma` y `cal v` la corrigen.
 | `cal v <ref1> <ref2>` | igual para el voltaje en bornes (voltímetro en LAZO+/LAZO−) |
 | `cal sig` | mide el punto 2 cuando ya llevaste el lazo a `ref2` |
 | `cal cancel` / `cal borrar` / `cal` | cancela / vuelve a la calibración de fábrica / muestra la actual |
+| `set` | (S4) muestra los ajustes con sus rangos; la clave del WiFi nunca se muestra |
+| `set <clave> <valor>` | cambia, guarda y aplica: `tx_amp` (30..70), `dac_centro` (80..124), `cd_on` (100..330), `cd_off` (60..cd_on−10), `maestro` (secundario\|primario), `wifi_ssid`, `wifi_clave` (8..63) |
+| `set cd <on> <off>` | los dos umbrales de portadora juntos |
+| `set fabrica` | ajustes de fábrica (la calibración de mA/V no cambia; para eso `cal borrar`) |
 
 Flujo de `cal ma` en el banco (igual en el ESP32): fija el transmisor en 4 mA (en la
 placa virtual: `sim tx 4`), `cal ma 4.000 20.000`, espera el mensaje del punto 1, lleva
@@ -76,7 +81,7 @@ operaciones no bloquean: el resultado sale cuando termina (en un guion, usa `sim
 
 | Comando | Qué hace |
 |---|---|
-| `scan [max]` | busca equipos en las direcciones 0..max (por defecto solo la 0, como un comunicador de mano) |
+| `scan [max]` | busca equipos en las direcciones 0..max (por defecto solo la 0, como un comunicador de mano). En un barrido (max > 0) una dirección que no contesta se intenta una vez; si se oye algo, se reintenta: 0..15 en ~10 s y 0..63 en ~37 s |
 | `info [dir]` | fabricante, tipo, ID, TAG, TAG largo, descriptor, fecha, mensaje, rango, unidades, amortiguamiento, protección, sensor |
 | `pv [dir]` | PV, corriente y % que reporta el equipo, contra los mA que mide la placa |
 | `status [dir]` | estado adicional (cmd 48) y estado del equipo |
@@ -171,6 +176,11 @@ con `--check`).
 | `GET /api/log?since=S` | los mismos mensajes que la CLI |
 | `GET /api/stats` / `POST /api/stop` | estadísticas del maestro / cancela la operación |
 | `GET /api/export?fmt=json\|csv[&addr=N]` | inventario (descarga; CSV con BOM para Excel) |
+| `GET /api/settings` / `POST /api/settings {...}` | (S4) ajustes con rangos y valores de fábrica / cambia uno o varios, todo o nada (400 con el porqué). La clave del WiFi nunca sale |
+| `POST /api/settings/fabrica` | (S4) ajustes de fábrica |
+| `GET /api/cal` / `POST /api/cal {"accion":…}` | (S4) calibración de 2 puntos: `iniciar` (con `tipo`, `ref1`, `ref2`), `siguiente`, `cancelar`, `borrar` |
+| `GET /api/level` / `POST /api/level {"s":2}` | (S4) nivel de la señal: % con portadora, pico y piso en mVpp, umbrales |
+| `GET /api/log?fmt=txt` | (S4) la bitácora (128 líneas) como archivo de texto; en JSON va en páginas de 40 (`"mas"`) |
 
 **Lectura en vivo.** Mientras la página la pida (cada 300 ms; se detiene sola 3 s después
 de la última petición), la placa lee sin parar al equipo elegido. Usa el cmd 1, que tiene
@@ -193,6 +203,7 @@ trama). Las escrituras llegan en S5, por `hart::check_write()` y `hart::WriteSes
 | `cuatro_hilos` | salida activa de 4 hilos a 4 mA con JP2 puesto; ARMAR en ON a propósito |
 | `fallas` | transmisor de 2 hilos (sin HART), para inyectar fallas con `sim falla ...` |
 | `multidrop` | 3 transmisores HART 7 en las direcciones 1, 2 y 3, cada uno fijo en 4 mA |
+| `multidrop_63` | 5 transmisores en 0..63: HART 7 en 4, 22, 47 y 63, y uno HART 5 en la 9 (para el barrido 0..63) |
 | `burst` | transmisor HART 7 en modo burst (cmd 3) con la PV en rampa |
 | `banco_hart5_temp` | transmisor de temperatura HART 5 (cmd 0 de 12 bytes, sin TAG largo) |
 | `protegido` | 2 equipos: uno protegido contra escritura y otro con bloqueo local (para S5) |

@@ -279,6 +279,117 @@ static void test_settings() {
   CHECK(std::strlen(APP_KEY_CAL_MA_OFFSET) <= 15);
 }
 
+static void test_settings_s4() {
+  SECTION("Ajustes S4: rangos, umbrales juntos, carga con valores danados y set");
+  char why[220];
+  app::Settings s;
+  CHECK(s.tx_amp == HART_DAC_AMPLITUDE && s.dac_center == HART_DAC_CENTER && s.cd_on == HART_CD_ON_COUNTS &&
+        s.cd_off == HART_CD_OFF_COUNTS && !s.primary && std::string(s.wifi_ssid) == WIFI_AP_SSID && s.default_pass());
+  CHECK(app::settings_set(s, "tx_amp", "60", why, sizeof why) && s.tx_amp == 60);
+  CHECK(!app::settings_set(s, "tx_amp", "71", why, sizeof why) && std::string(why).find("30 a 70") != std::string::npos);
+  CHECK(!app::settings_set(s, "tx_amp", "5x", why, sizeof why) && s.tx_amp == 60);
+  CHECK(!app::settings_set(s, "dac_centro", "79", why, sizeof why) && app::settings_set(s, "DAC_CENTRO", "110", why, sizeof why));
+  CHECK(app::settings_set(s, "maestro", "primario", why, sizeof why) && s.primary);
+  CHECK(!app::settings_set(s, "maestro", "jefe", why, sizeof why) && s.primary);
+  CHECK(!app::settings_set(s, "wifi_clave", "corta", why, sizeof why) && s.default_pass());
+  CHECK(!app::settings_set(s, "wifi_clave", "contrase\xC3\xB1" "a1", why, sizeof why));   // no ASCII
+  CHECK(app::settings_set(s, "wifi_clave", "Mantenimiento2026", why, sizeof why) && !s.default_pass());
+  CHECK(!app::settings_set(s, "wifi_ssid", "", why, sizeof why) && app::settings_set(s, "wifi_ssid", "HART DIY Taller", why, sizeof why));
+  CHECK(!app::settings_set(s, "volumen", "3", why, sizeof why) && std::string(why).find("no existe") != std::string::npos);
+  // umbrales: cada uno en su rango y OFF al menos 10 abajo de ON (o los dos juntos con 'cd')
+  app::Settings t;
+  CHECK(app::settings_set(t, "cd_off", "200", why, sizeof why) && !app::settings_check(t, why, sizeof why));
+  CHECK(std::string(why).find("set cd <on> <off>") != std::string::npos);
+  t = app::Settings();
+  CHECK(app::settings_set(t, "cd", "300 260", why, sizeof why) && t.cd_on == 300 && t.cd_off == 260 &&
+        app::settings_check(t, why, sizeof why));
+  CHECK(!app::settings_set(t, "cd", "300", why, sizeof why) && !app::settings_set(t, "cd", "400 300", why, sizeof why));
+  CHECK(t.cd_on == 300 && t.cd_off == 260);
+  // guardar / cargar / valores dañados / borrar
+  MemKv kv;
+  app::Settings u;
+  CHECK(app::settings_load(kv, u) == 0);
+  CHECK(app::settings_save(kv, s) && kv.m.count(APP_KEY_WIFI_PASS) == 1);
+  app::Settings v;
+  CHECK(app::settings_load(kv, v) == 7 && v.tx_amp == 60 && v.dac_center == 110 && v.primary &&
+        std::string(v.wifi_ssid) == "HART DIY Taller" && !v.default_pass());
+  kv.set_int(APP_KEY_TX_AMP, 200);              // dañado: queda de fábrica
+  kv.set_int(APP_KEY_CD_OFF, 300);              // combinación inválida con cd_on 165: umbrales de fábrica
+  CHECK(app::settings_load(kv, v) == 6 && v.tx_amp == HART_DAC_AMPLITUDE && v.cd_on == HART_CD_ON_COUNTS &&
+        v.cd_off == HART_CD_OFF_COUNTS);
+  CHECK(app::settings_erase(kv) && app::settings_load(kv, v) == 0 && kv.m.count(APP_KEY_CAL_MA_GAIN) == 0);
+  const char* keys[] = {APP_KEY_TX_AMP, APP_KEY_DAC_CENTER, APP_KEY_CD_ON, APP_KEY_CD_OFF, APP_KEY_PRIMARY,
+                        APP_KEY_WIFI_SSID, APP_KEY_WIFI_PASS};
+  bool short_keys = true;
+  for (const char* k : keys) short_keys = short_keys && std::strlen(k) <= 15;
+  CHECK(short_keys);
+
+  // por la CLI: se guarda, sobrevive a reiniciar y la clave nunca se imprime
+  Rig r;
+  r.app.begin();
+  r.cmd("set");
+  CHECK(r.con.has("tx_amp      46") && r.con.has("DE FABRICA: cambiala"));
+  r.cmd("set tx_amp 75");
+  CHECK(r.con.has("30 a 70") && r.app.settings().tx_amp == HART_DAC_AMPLITUDE);
+  r.cmd("set tx_amp 55");
+  CHECK(r.con.has("tx_amp = 55: guardado") && r.app.settings().tx_amp == 55);
+  r.cmd("set wifi_clave Mantenimiento2026");
+  CHECK(r.con.has("wifi_clave cambiada (17 caracteres)") && !r.con.has("Mantenimiento2026"));
+  r.cmd("set");
+  CHECK(r.con.has("configurada (no se muestra)") && !r.con.has("Mantenimiento2026"));
+  r.cmd("set maestro primario");
+  CHECK(r.con.has("AVISO: como maestro PRIMARIO"));
+  app::App otra(r.board, r.ads, r.clock, r.kv, r.con);
+  r.con.out.clear();
+  otra.begin();
+  CHECK(r.con.has("ajustes guardados: tx_amp 55") && otra.settings().primary && otra.settings().tx_amp == 55);
+  otra.cli().exec("set fabrica");
+  CHECK(otra.settings().tx_amp == HART_DAC_AMPLITUDE && !otra.settings().primary && otra.settings().default_pass());
+  r.con.out.clear();
+  app::App tercera(r.board, r.ads, r.clock, r.kv, r.con);
+  tercera.begin();
+  CHECK(!r.con.has("ajustes guardados"));
+}
+
+static void test_cal_methods() {
+  SECTION("Calibracion por metodos (lo que usa la API): mismos textos que la CLI");
+  Rig r;
+  r.app.begin();
+  auto set_ma = [&](float real) { r.ads.shunt_closed = ma_counts(real * 1.01f + 0.02f); };
+  r.ads.term_closed = v_counts(18.6f);
+  set_ma(4.0f);
+  r.run(200);
+  r.cmd("power on");
+  r.run(500);
+  char why[220];
+  CHECK(!r.app.cal_next(why, sizeof why) && std::string(why).find("no hay calibracion en curso") == 0);
+  CHECK(!r.app.cal_begin(true, 4.0f, 5.0f, why, sizeof why) && std::string(why).find("separados al menos 4 mA") != std::string::npos);
+  CHECK(!r.app.cal_begin(true, 4.0f, 30.0f, why, sizeof why) && std::string(why).find("entre 0 y 25 mA") != std::string::npos);
+  CHECK(!r.app.cal_begin(false, NAN, 20.0f, why, sizeof why));
+  CHECK(!r.app.cal_cancel());
+  CHECK(r.app.cal_begin(true, 4.0f, 20.0f, why, sizeof why) && r.app.calibrating());
+  app::App::CalView v = r.app.cal_view();
+  CHECK(v.kind == app::App::CalKind::CURRENT && v.step == app::App::CalStep::CAPTURE_1 && v.need == 16);
+  CHECK(!r.app.cal_begin(true, 4.0f, 20.0f, why, sizeof why) && std::string(why).find("ya hay una calibracion") == 0);
+  CHECK(!r.app.cal_next(why, sizeof why) && std::string(why) == "espera: se esta midiendo un punto");
+  uint32_t seq = r.app.cal_message_seq();
+  r.run(400);
+  CHECK(r.app.cal_view().step == app::App::CalStep::WAIT_USER && r.app.cal_message_seq() == seq + 1);
+  CHECK(std::string(r.app.cal_message()).find("punto 1: la placa mide") == 0);
+  set_ma(20.0f);
+  r.run(200);
+  CHECK(r.app.cal_next(why, sizeof why));
+  r.run(400);
+  CHECK(!r.app.calibrating() && std::string(r.app.cal_message()).find("calibracion de mA guardada") == 0);
+  set_ma(12.0f);
+  r.run(200);
+  hart::LoopMeasurement m;
+  CHECK(r.app.meas().get(m) && std::fabs(m.loop_ma - 12.0f) < 0.01f);
+  CHECK(r.app.cal_begin(false, 21.0f, 16.0f, why, sizeof why) && r.app.cal_cancel() && !r.app.calibrating());
+  CHECK(std::string(r.app.cal_message()) == "calibracion cancelada: cancelada por el usuario");
+  CHECK(r.app.cal_factory() && r.app.meas().cal().ma_gain == 1.0f);
+}
+
 static void test_cli() {
   SECTION("CLI");
   Rig r;
@@ -310,6 +421,8 @@ int main() {
   test_auto_off();
   test_cal();
   test_settings();
+  test_settings_s4();
+  test_cal_methods();
   test_cli();
   std::printf("\nRESULTADO (app): %d verificaciones OK, %d fallas\n", g_ok, g_fail);
   return g_fail == 0 ? 0 : 1;

@@ -31,6 +31,13 @@ struct HartPhy {
   // Tono de prueba continuo (1200 o 2200 Hz) por ms milisegundos, con TX_EN en alto solo
   // mientras dura. false si esta PHY no lo soporta o ya está transmitiendo.
   virtual bool start_tone(uint16_t hz, uint32_t ms) = 0;
+  // Ajustes del módem (S4): código de reposo y amplitud del DAC (TX) y umbrales de
+  // portadora en cuentas del ADC (RX). Se aplican en cuanto la PHY no está transmitiendo.
+  // false si esta PHY no los usa (la placa virtual en modo bytes).
+  virtual bool set_modem(uint8_t dac_center, uint8_t dac_amplitude, uint16_t cd_on, uint16_t cd_off) {
+    (void)dac_center; (void)dac_amplitude; (void)cd_on; (void)cd_off;
+    return false;
+  }
 };
 
 }  // namespace hal

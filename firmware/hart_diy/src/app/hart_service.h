@@ -88,7 +88,7 @@ private:
   bool begin_(Op op, uint8_t poll);
   void advance_(uint32_t now);
   void on_result_(uint32_t now);
-  bool issue_(uint8_t cmd, bool use_long, const uint8_t* data = nullptr, uint8_t n = 0);
+  bool issue_(uint8_t cmd, bool use_long, const uint8_t* data = nullptr, uint8_t n = 0, bool once_on_silence = false);
   void finish_();
   void end_live_();
   void live_result_(HartMaster::Result r, const hart::Frame& f);

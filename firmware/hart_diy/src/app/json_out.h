@@ -59,5 +59,10 @@ bool query_get(const char* query, const char* key, char* out, size_t max);
 bool query_get_uint(const char* query, const char* key, uint32_t max_value, uint32_t& out);
 bool body_get_bool(const char* body, const char* key, bool& out);
 bool body_get_uint(const char* body, const char* key, uint32_t max_value, uint32_t& out);
+bool body_get_float(const char* body, const char* key, float& out);
+// El valor como texto: el contenido de una cadena JSON (con \" \\ \/ \n \t y \u00XX
+// ASCII resueltos) o el número / true / false tal cual. false si no está, si no cabe o si
+// trae caracteres fuera de ASCII escapados.
+bool body_get_text(const char* body, const char* key, char* out, size_t max);
 
 }  // namespace app

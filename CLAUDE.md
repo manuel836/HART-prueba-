@@ -156,6 +156,7 @@ sim/                       placa virtual (sim/LEEME.md): placa_virtual (CLI; --w
                            canal_hart (bus HART en modo bytes, equipos, DCS), phy_analogica (FSK,
                            ruido, front-end y ADC; usa tests/sim_channel.h), devices/sim_device.h,
                            escenarios/*.json, pruebas/*.txt (guiones); make -C sim test / web-test
+                           (test incluye persistencia: ajustes entre dos procesos con el mismo --kv)
                            servidor_web.* + third_party/cpp-httplib (MIT): la página y la API en la PC
 web/index.html             (S3) LA página (HTML+CSS+JS, sin CDNs, < 80 KB) -> tools/gen_ui_page.py ->
                            src/app/ui_page.h (no editar a mano); S7: demo WebAssembly
