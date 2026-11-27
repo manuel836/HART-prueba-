@@ -64,7 +64,7 @@ def esperar(cond, max_s, paso=0.25):
 def main():
     exe = os.path.join(AQUI, "placa_virtual.exe" if os.name == "nt" else "placa_virtual")
     proc = subprocess.Popen([exe, "--escenario", "banco_hart7", "--web", str(PUERTO), "--host", "127.0.0.1"],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         def abierto():
             try:
@@ -146,6 +146,29 @@ def main():
         st, h, b = pedir("GET", "/api/log?fmt=txt")
         check(st == 200 and 'filename="bitacora_hart.txt"' in h.get("Content-Disposition", "") and
               b.startswith(b"Bitacora HART DIY") and b"[hart] scan: 1 equipo(s)" in b, "bitacora descargable (txt)")
+
+        print("== escritura con candados (S5): DIP, token y releido")
+        st, _, j = pedir_json("POST", "/api/write/prepare", {"dir": 0, "campo": "tag", "valor": "PT-102"})
+        check(st == 409 and j.get("codigo") == "SWITCH_OFF", f"DIP ESCRITURA en OFF -> {st} {j.get('codigo')}")
+        proc.stdin.write(b"sim dip escritura on\n")
+        proc.stdin.flush()
+        r = esperar(lambda: (lambda j: j if j["escritura"]["dip"] else None)(pedir_json("GET", "/api/state")[2]), 5)
+        check(r is not None, "DIP ESCRITURA en ON (desde la consola de la placa virtual)")
+        st, _, j = pedir_json("POST", "/api/write/prepare", {"dir": 0, "campo": "tag", "valor": "PT-102"})
+        p = j.get("pendiente") or {}
+        check(st == 200 and j.get("estado") == "pendiente" and p.get("antes") == "TAG 'PT-101'" and
+              p.get("despues") == "TAG 'PT-102'" and p.get("cmd") == 18,
+              f"preparar -> {st}: {p.get('antes')} -> {p.get('despues')} (cmd {p.get('cmd')})")
+        tok = int(p.get("token", 0))
+        st, _, j = pedir_json("POST", "/api/write/commit", {"token": tok ^ 1})
+        check(st == 409 and j.get("codigo") == "TOKEN_MISMATCH", f"codigo equivocado -> {st} {j.get('codigo')}")
+        st, _, j = pedir_json("POST", "/api/write/commit", {"token": tok})
+        check(st == 202, f"confirmar -> {st}")
+        r = esperar(lambda: (lambda j: j if j.get("resultado") and j["resultado"]["terminada"] else None)(
+            pedir_json("GET", "/api/write")[2]), 10)
+        res = (r or {}).get("resultado") or {}
+        check(res.get("ok") and res.get("eco_ok") and res.get("verificado") and res.get("releido") == "TAG 'PT-102'",
+              f"escrito, eco correcto y releido: {res.get('releido')}")
 
         print("== errores y vuelta a LAZO")
         st, h, _ = pedir("DELETE", "/api/state")

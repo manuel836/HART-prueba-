@@ -11,6 +11,7 @@
 #include "../firmware/hart_diy/src/app/api.h"
 #include "../firmware/hart_diy/src/app/json_out.h"
 #include "../firmware/hart_diy/src/app/line_log.h"
+#include "../firmware/hart_diy/src/app/write_service.h"
 #include "../sim/devices/sim_device.h"
 #include "fake_bus.h"
 #include "fakes_hal.h"
@@ -107,6 +108,7 @@ struct Rig {
   app::DeviceCache cache;
   app::HartService svc{master, cache, con};
   app::ModemTools modem{master, bus, con};
+  app::WriteService writer{app, master, svc, cache, con};
   std::vector<char> buf;
   app::Api api;
   sim::Device dev;
@@ -120,6 +122,7 @@ struct Rig {
     if (with_hart) {
       app.attach_hart(master, svc);
       app.attach_modem(modem);
+      app.attach_writer(writer);
       svc.set_frame_log(&tramas);
       bus.responder = [this](const hart::Frame& f) {
         if (!device_on) return Bytes();
@@ -169,6 +172,43 @@ struct Rig {
       if (!got || !hart::is_read_command(f.command)) return false;
     }
     return true;
+  }
+  // Tramas de ESCRITURA que salieron al lazo
+  int writes_sent(size_t from = 0) const {
+    int n = 0;
+    for (size_t i = from; i < bus.sent.size(); i++) {
+      hart::FrameParser p;
+      hart::Frame f;
+      for (uint8_t b : bus.sent[i].second) if (p.push(b, 0, f)) { if (hart::is_write_command(f.command)) n++; break; }
+    }
+    return n;
+  }
+  void dip(bool on) { board.level_high = !on; run(80); }   // DIP ESCRITURA (con antirrebote)
+  // banco listo para escribir: ALIMENTAR, escaneado e identificado (info)
+  void ready(bool dip_on = true) {
+    bench();
+    call("POST", "/api/power", "{\"on\":true}");
+    run(500);
+    call("POST", "/api/scan", "{}");
+    run_until_idle();
+    call("GET", "/api/device?addr=0");
+    run_until_idle();
+    if (dip_on) dip(true);
+  }
+  // prepare + commit por la API; devuelve la respuesta del commit (o la del prepare si falló)
+  R write(const char* campo, const char* valor, bool bypass = false, int poll = 0) {
+    char body[200];
+    std::snprintf(body, sizeof body, "{\"dir\":%d,\"campo\":\"%s\",\"valor\":\"%s\",\"bypass\":%s}", poll, campo, valor,
+                  bypass ? "true" : "false");
+    R p = call("POST", "/api/write/prepare", body);
+    if (p.status != 200) return p;
+    size_t a = p.body.find("\"token\":");
+    char c[40];
+    std::snprintf(c, sizeof c, "{\"token\":%d}", std::atoi(p.body.c_str() + a + 8));
+    R k = call("POST", "/api/write/commit", c);
+    if (k.status != 202) return k;
+    for (int i = 0; i < 6000 && writer.busy(); i++) run(1);
+    return call("GET", "/api/write");
   }
   int sent_cmd(uint8_t cmd, size_t from = 0) const {
     int n = 0;
@@ -261,7 +301,7 @@ static void test_page_and_errors() {
   CHECK(r.call("HEAD", "/").status == 200);
   Rig::R s = r.call("GET", "/api/state");
   CHECK(s.status == 200 && json_valid(s.body) && has(s.body, "\"hart\":null") && has(s.body, "\"modo\":\"LAZO\""));
-  CHECK(has(s.body, "\"escritura\":{\"dip\":false,\"compilada\":true,\"disponible\":false}"));
+  CHECK(has(s.body, "\"escritura\":{\"dip\":false,\"compilada\":true,\"disponible\":false"));
   Rig::R nf = r.call("GET", "/api/nada");
   CHECK(nf.status == 404 && json_valid(nf.body) && has(nf.body, "no existe: /api/nada"));
   CHECK(r.call("GET", "/favicon.ico").status == 404);
@@ -647,6 +687,224 @@ static void test_level_and_log_api() {
   CHECK(tc.status == 200 && has(tc.body, "lineas viejas: no caben") && tc.body.size() < 4096);
 }
 
+// --------------------------------------------------------------- S5a: escritura
+static void test_write_locks() {
+  SECTION("Escritura: cada candado deja el lazo SIN tramas de escritura");
+  Rig r;
+  r.ready(false);                                  // DIP ESCRITURA apagado
+  size_t from = r.bus.sent.size();
+  Rig::R a = r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag\",\"valor\":\"PT-102\"}");
+  CHECK(a.status == 409 && has(a.body, "\"codigo\":\"SWITCH_OFF\"") && has(a.body, hart::guard_text(hart::GuardResult::SWITCH_OFF)));
+  CHECK(has(r.call("GET", "/api/state").body, "\"escritura\":{\"dip\":false,\"compilada\":true,\"disponible\":true"));
+  // sin identificar (no se ha leído 'info' de esa dirección)
+  Rig u;
+  u.bench();
+  u.call("POST", "/api/power", "{\"on\":true}");
+  u.run(500);
+  u.call("POST", "/api/scan", "{}");
+  u.run_until_idle();
+  u.dip(true);
+  Rig::R b = u.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag\",\"valor\":\"PT-102\"}");
+  CHECK(b.status == 409 && has(b.body, "NOT_IDENTIFIED"));
+  CHECK(u.call("POST", "/api/write/prepare", "{\"dir\":5,\"campo\":\"tag\",\"valor\":\"X\"}").status == 409);
+  CHECK(u.writes_sent() == 0 && u.dev.writes_seen == 0);
+  // protegido
+  Rig pr;
+  pr.dev.write_protect = 1;
+  pr.ready();
+  Rig::R c = pr.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag\",\"valor\":\"PT-102\"}");
+  CHECK(c.status == 409 && has(c.body, "WRITE_PROTECTED"));
+  CHECK(pr.writes_sent() == 0 && pr.dev.writes_seen == 0);
+  // DIP apagado ENTRE prepare y commit: commit vuelve a pasar los candados
+  r.dip(true);
+  Rig::R p = r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag\",\"valor\":\"PT-102\"}");
+  CHECK(p.status == 200 && has(p.body, "\"estado\":\"pendiente\""));
+  size_t at = p.body.find("\"token\":");
+  int tok = std::atoi(p.body.c_str() + at + 8);
+  r.dip(false);
+  char cb[40];
+  std::snprintf(cb, sizeof cb, "{\"token\":%d}", tok);
+  Rig::R k = r.call("POST", "/api/write/commit", cb);
+  CHECK(k.status == 409 && has(k.body, "SWITCH_OFF"));
+  // código equivocado; código vencido
+  r.dip(true);
+  p = r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag\",\"valor\":\"PT-102\"}");
+  tok = std::atoi(p.body.c_str() + p.body.find("\"token\":") + 8);
+  std::snprintf(cb, sizeof cb, "{\"token\":%d}", (tok + 1) & 0xFFFF);
+  CHECK(has(r.call("POST", "/api/write/commit", cb).body, "TOKEN_MISMATCH"));
+  r.run(30500);
+  CHECK(has(r.call("GET", "/api/write").body, "\"vence_ms\":0"));
+  std::snprintf(cb, sizeof cb, "{\"token\":%d}", tok);
+  Rig::R e = r.call("POST", "/api/write/commit", cb);
+  CHECK(e.status == 409 && has(e.body, "EXPIRED") && has(r.out.out, "la confirmacion expiro (30 s)"));
+  CHECK(r.call("POST", "/api/write/commit", cb).status == 409);      // ya no hay nada pendiente
+  // cancelar
+  p = r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag\",\"valor\":\"PT-102\"}");
+  CHECK(r.call("POST", "/api/write/cancel", "{}").status == 200 && r.call("POST", "/api/write/cancel", "{}").status == 409);
+  // modo escucha: no se prepara
+  r.call("POST", "/api/sniff", "{\"on\":true}");
+  CHECK(r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag\",\"valor\":\"PT-102\"}").status == 400);
+  r.call("POST", "/api/sniff", "{\"on\":false}");
+  CHECK(r.writes_sent(from) == 0 && r.dev.writes_seen == 0 && r.only_reads_sent());
+}
+
+static void test_write_other_device_and_live_loop() {
+  SECTION("Escritura: codigo de otro equipo, equipo cambiado y lazo vivo sin bypass");
+  Rig r;
+  r.ready();
+  // el equipo de la direccion 0 cambia (otro ID) entre prepare y commit
+  Rig::R p = r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag\",\"valor\":\"PT-102\"}");
+  int tok = std::atoi(p.body.c_str() + p.body.find("\"token\":") + 8);
+  r.dev.dev_id = 0x654321;
+  r.call("POST", "/api/scan", "{}");
+  r.run_until_idle();
+  r.call("GET", "/api/device?addr=0");
+  r.run_until_idle();
+  char cb[40];
+  std::snprintf(cb, sizeof cb, "{\"token\":%d}", tok);
+  Rig::R k = r.call("POST", "/api/write/commit", cb);
+  CHECK(k.status == 409 && has(k.body, "DEVICE_CHANGED"));
+  CHECK(r.writes_sent() == 0 && r.dev.writes_seen == 0);
+  // lazo vivo (K1 abierto, 24 V del DCS en bornes): rango y cero piden bypass; el TAG no
+  Rig v;
+  v.ads.term_open = v_counts(24.0f);
+  v.run(200);
+  v.call("POST", "/api/scan", "{}");
+  v.run_until_idle();
+  v.call("GET", "/api/device?addr=0");
+  v.run_until_idle();
+  v.dip(true);
+  Rig::R a = v.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"rango\",\"valor\":\"0 600\"}");
+  CHECK(a.status == 409 && has(a.body, "NEEDS_LOOP_ACK") && has(a.body, "marca la casilla"));
+  CHECK(v.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"cero\"}").status == 409);
+  CHECK(v.writes_sent() == 0 && v.dev.writes_seen == 0);
+  Rig::R t = v.write("tag", "PT-777");
+  CHECK(has(t.body, "\"ok\":true") && std::string(v.dev.tag) == "PT-777");
+  Rig::R g = v.write("rango", "0 600", true);
+  CHECK(has(g.body, "\"ok\":true") && v.dev.urv == 600.0f && has(v.out.out, "LAZO: bypass confirmado"));
+  CHECK(v.writes_sent() == 2 && v.dev.writes_seen == 2);
+}
+
+static void test_write_fields() {
+  SECTION("Escritura: cada campo se escribe, se verifica el eco y se relee igual");
+  Rig r;
+  r.ready();
+  struct Case { const char* campo; const char* valor; const char* releido; };
+  const Case cases[] = {
+      {"tag", "pt-102", "TAG 'PT-102'"},
+      {"descriptor", "Vapor línea 3", "descriptor 'VAPOR LINEA 3'"},
+      {"fecha", "24/11/2026", "fecha 24/11/2026"},
+      {"mensaje", "Calibrado en banco", "mensaje 'CALIBRADO EN BANCO'"},
+      {"tag_largo", "V\xC3\xA1lvula FV-12", "TAG largo 'V\xC3\xA1lvula FV-12'"},
+      {"ensamble", "778899", "ensamble 778899"},
+      {"rango", "0 600 bar", "rango 0 .. 600 bar"},
+      {"unidades", "kPa", "rango 0 .. 600 kPa"},
+      {"amortiguamiento", "2.5", "amortiguamiento 2.5 s"},
+      {"funcion", "raiz", "funcion raiz cuadrada"},
+  };
+  int ok = 0;
+  for (const Case& c : cases) {
+    size_t from = r.bus.sent.size();
+    Rig::R w = r.write(c.campo, c.valor);
+    bool good = json_valid(w.body) && has(w.body, "\"terminada\":true") && has(w.body, "\"ok\":true") &&
+                has(w.body, "\"eco_ok\":true") && has(w.body, "\"verificado\":true") && has(w.body, c.releido) &&
+                r.writes_sent(from) == 1;
+    if (!good) std::printf("    campo %s: %s\n", c.campo, w.body.c_str());
+    ok += good;
+  }
+  CHECK(ok == (int)(sizeof cases / sizeof cases[0]));
+  CHECK(std::string(r.dev.tag) == "PT-102" && std::string(r.dev.desc) == "VAPOR LINEA 3" && r.dev.day == 24 &&
+        std::string(r.dev.msg) == "CALIBRADO EN BANCO" && std::string(r.dev.long_tag) == "V\xE1lvula FV-12" &&
+        r.dev.final_assembly == 778899 && r.dev.urv == 600.0f && r.dev.range_units == 12 &&
+        std::fabs(r.dev.damping - 2.5f) < 1e-6f && r.dev.transfer_fn == 1);
+  // la caché ya tiene lo releído (la web lo muestra sin otra lectura)
+  CHECK(has(r.call("GET", "/api/device?addr=0").body, "\"tag\":\"PT-102\""));
+  // URV/LRV con el proceso y cero: dependen del proceso; se relee lo que quedó
+  r.dev.pv = 300.0f;
+  Rig::R z = r.write("lrv_actual", "");
+  CHECK(has(z.body, "\"ok\":true") && r.dev.lrv == 300.0f && has(z.body, "rango 300 .. 600 kPa"));
+  Rig::R c0 = r.write("cero", "");
+  CHECK(has(c0.body, "\"ok\":true") && has(c0.body, "\"releido\":\"PV 0 kPa\""));
+  CHECK(r.only_reads_sent() == false);             // ahora sí salieron escrituras...
+  CHECK(r.writes_sent() == 12 && r.dev.writes_seen == 12);   // ...una por cada confirmación
+}
+
+static void test_write_answers() {
+  SECTION("Escritura: aviso, error, bloqueo local, ocupado, sin respuesta y datos invalidos");
+  Rig r;
+  r.ready();
+  Rig::R a = r.write("amortiguamiento", "50");
+  CHECK(has(a.body, "\"clase\":\"aviso\"") && has(a.body, "\"rc\":8") && has(a.body, "amortiguamiento 32 s"));
+  Rig::R e = r.write("rango", "-200 600");
+  CHECK(has(e.body, "\"ok\":false") && has(e.body, "LRV demasiado bajo") && has(e.body, "\"releido\":\"rango 0 .. 1000 kPa\""));
+  r.dev.busy_next = 1;                               // ocupado una vez: el maestro reintenta
+  Rig::R b = r.write("tag", "PT-103");
+  CHECK(has(b.body, "\"ok\":true") && std::string(r.dev.tag) == "PT-103");
+  r.dev.locked = true;
+  Rig::R l = r.write("tag", "PT-104");
+  CHECK(has(l.body, "\"ok\":false") && has(l.body, "acceso restringido") && std::string(r.dev.tag) == "PT-103");
+  r.dev.locked = false;
+  r.device_on = false;                               // no contesta: no se sabe; se intenta releer
+  Rig::R n = r.write("tag", "PT-105");
+  CHECK(has(n.body, "\"respondio\":false") && has(n.body, "SIN RESPUESTA") && has(n.body, "no se pudo releer"));
+  r.device_on = true;
+  // datos inválidos: 400 y nada sale
+  size_t from = r.bus.sent.size();
+  CHECK(r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag\",\"valor\":\"DEMASIADO-LARGO\"}").status == 400);
+  CHECK(r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"fecha\",\"valor\":\"31-12-2026\"}").status == 400);
+  CHECK(r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"rango\",\"valor\":\"0 600 furlongs\"}").status == 400);
+  CHECK(r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"volumen\",\"valor\":\"3\"}").status == 400);
+  CHECK(r.call("POST", "/api/write/prepare", "{\"campo\":\"tag\",\"valor\":\"X\"}").status == 400);
+  CHECK(r.call("POST", "/api/write/commit", "{}").status == 400 && r.call("GET", "/api/write/prepare").status == 405);
+  CHECK(r.writes_sent(from) == 0);
+  // HART 5: no hay TAG largo
+  Rig h5;
+  h5.dev.hart_rev = 5;
+  h5.ready();
+  Rig::R t5 = h5.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag_largo\",\"valor\":\"X\"}");
+  CHECK(t5.status == 400 && has(t5.body, "HART 6 o mayor"));
+}
+
+static void test_write_with_live_and_ops() {
+  SECTION("Escritura: la lectura en vivo cede sin cortar tramas; un scan en curso la detiene");
+  Rig r;
+  r.ready();
+  r.call("GET", "/api/pv?addr=0");
+  int k = 0;
+  while (!r.bus.tx_busy() && k++ < 5000) r.run(1);      // una peticion en vivo en el aire
+  CHECK(r.svc.live() && r.bus.tx_busy());
+  Rig::R w = r.write("tag", "PT-201");
+  CHECK(has(w.body, "\"ok\":true") && r.bus.aborts == 0 && std::string(r.dev.tag) == "PT-201");
+  CHECK(r.call("GET", "/api/pv?addr=0").status == 200);   // y la lectura en vivo vuelve
+  // con un scan en curso, commit se niega (y no sale nada)
+  Rig::R p = r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag\",\"valor\":\"PT-202\"}");
+  int tok = std::atoi(p.body.c_str() + p.body.find("\"token\":") + 8);
+  r.run(3500);                                       // se acaba el permiso de la lectura en vivo
+  r.call("POST", "/api/scan", "{\"max\":2}");
+  r.run(50);
+  size_t from = r.bus.sent.size();
+  char cb[40];
+  std::snprintf(cb, sizeof cb, "{\"token\":%d}", tok);
+  Rig::R c = r.call("POST", "/api/write/commit", cb);
+  CHECK(c.status == 409 && has(c.body, "hay una operacion HART en curso (scan)"));
+  r.run_until_idle();
+  CHECK(r.writes_sent(from) == 0);
+  // el scan vació la caché: hasta leer el equipo otra vez, ya no está identificado
+  Rig::R ni = r.call("POST", "/api/write/commit", cb);
+  CHECK(ni.status == 409 && has(ni.body, "NOT_IDENTIFIED"));
+  r.call("GET", "/api/device?addr=0");
+  r.run_until_idle();
+  // mientras se escribe, nadie mas usa el maestro
+  p = r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"tag\",\"valor\":\"PT-202\"}");
+  tok = std::atoi(p.body.c_str() + p.body.find("\"token\":") + 8);
+  std::snprintf(cb, sizeof cb, "{\"token\":%d}", tok);
+  Rig::R c2 = r.call("POST", "/api/write/commit", cb);
+  CHECK(c2.status == 202);
+  CHECK(r.master.reserved() && !r.svc.start_scan(0) && has(r.out.out, "hay una escritura en curso"));
+  for (int i = 0; i < 6000 && r.writer.busy(); i++) r.run(1);
+  CHECK(!r.master.reserved() && std::string(r.dev.tag) == "PT-202");
+}
+
 int main() {
   test_json_out();
   test_args();
@@ -662,6 +920,11 @@ int main() {
   test_settings_api();
   test_cal_api();
   test_level_and_log_api();
+  test_write_locks();
+  test_write_other_device_and_live_loop();
+  test_write_fields();
+  test_write_answers();
+  test_write_with_live_and_ops();
   std::printf("\nRESULTADO (api): %d verificaciones OK, %d fallas\n", g_ok, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

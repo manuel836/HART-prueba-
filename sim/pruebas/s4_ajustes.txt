@@ -218,5 +218,5 @@
 == bitacora descargable (texto)
 > sim api GET /api/log?fmt=txt
 ? \[api\] 200 text/plain; charset=utf-8  archivo=bitacora_hart.txt
-? ^Bitacora HART DIY 0\.4\.0 \(S4\)
+? ^Bitacora HART DIY [0-9.]+ \(S[0-9a-z]+\)
 ? ^t=\s+[0-9.]+  \[hart\] scan: 3 equipo\(s\) en 0..15

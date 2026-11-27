@@ -1,0 +1,222 @@
+# S5a — Escritura con candados (docs/PLAN.md, gemelo de H5). Aceptación: con el DIP
+# ESCRITURA en OFF no sale ninguna escritura (no aparece en la escucha); lo mismo sin
+# identificar, con el equipo protegido, con el código vencido o de otro equipo, y en un
+# lazo vivo sin la casilla de bypass. TAG, descriptor, rango y amortiguamiento se escriben
+# y se releen iguales.
+#
+# 'escrituras N' (sim equipos) cuenta las escrituras que le LLEGARON al transmisor
+# simulado; /api/sniff muestra cada trama que pasó por el lazo.
+# ?set captura el código que da 'wr' para teclear 'confirmar ${t}' como lo haría el usuario.
+
+== DIP ESCRITURA en OFF: no sale nada
+> sim escenario banco_hart7
+> power on
+> sim tiempo paso 500
+> scan
+> sim espera
+> info
+> sim espera
+> wr 0 tag PT-102
+? \[escritura\] no se preparo \(dir 0, tag\): interruptor ESCRITURA apagado \(DIP SW1\)
+> sim api POST /api/write/prepare {"dir":0,"campo":"rango","valor":"0 600"}
+? \[api\] 409
+? "codigo":"SWITCH_OFF"
+> sim equipos
+? escrituras 0
+> sim api GET /api/sniff?since=0
+! STX\(maestro->equipo\)[^"]* cmd=(1[789]|2[2]|3[4-9]|4[0-7])
+? STX\(maestro->equipo\)[^"]* cmd=0
+
+== sin identificar: hasta leer el equipo (cmd 0 + cmd 15) no se prepara
+> sim escenario banco_hart7
+> sim dip escritura on
+> power on
+> sim tiempo paso 500
+> scan
+> sim espera
+> wr 0 tag PT-102
+? primero identifica el equipo \(lee cmd 0 y cmd 15\)
+> wr 7 tag PT-102
+? no hay equipo conocido en la direccion 7: escanea primero
+> sim equipos
+? escrituras 0
+
+== el codigo vence a los 30 s; un codigo equivocado no envia
+> info
+> sim espera
+> wr 0 tag PT-102
+? preparada para dir 0 'PT-101' \(ID 123456\): cmd 18 .*TAG 'PT-101' -> TAG 'PT-102'
+?set t confirmar ([0-9]+)
+> confirmar 1
+? la confirmacion no corresponde a la escritura pendiente
+> sim tiempo paso 30500
+? \[escritura\] la confirmacion expiro \(30 s\): vuelve a empezar
+> confirmar ${t}
+? \[escritura\] no se envio: la confirmacion expiro \(30 s\): vuelve a empezar
+> sim equipos
+? escrituras 0
+
+== el DIP se apaga entre preparar y confirmar: commit vuelve a pasar los candados
+> wr 0 tag PT-102
+?set t confirmar ([0-9]+)
+> sim dip escritura off
+> sim tiempo paso 100
+> confirmar ${t}
+? no se envio: interruptor ESCRITURA apagado \(DIP SW1\)
+> sim equipos
+? escrituras 0
+> sim dip escritura on
+> sim tiempo paso 100
+
+== TAG, descriptor, rango y amortiguamiento: se escriben y se releen iguales
+> wr 0 tag PT-102
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+? confirmada: enviando cmd 18 a dir 0 'PT-101'
+> sim tiempo paso 1500
+? dir 0 'PT-101' cmd 18: OK \(eco correcto\)\. Antes: TAG 'PT-101'\. Releido: TAG 'PT-102' \(coincide\)
+> wr 0 descriptor Vapor línea 3
+? descriptor 'PRESION VAPOR' -> descriptor 'VAPOR LINEA 3'
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+? Releido: descriptor 'VAPOR LINEA 3' \(coincide\)
+> wr 0 rango 0 600 kPa
+? Riesgo: cambia la medicion que ve el DCS
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+? Antes: rango 0 .. 1000 kPa\. Releido: rango 0 .. 600 kPa \(coincide\)
+> wr 0 amortiguamiento 2.5
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+? Releido: amortiguamiento 2\.5 s \(coincide\)
+> sim equipos
+? TAG 'PT-102'.*escrituras 4
+> info
+> sim espera
+? TAG: 'PT-102'
+? descriptor: 'VAPOR LINEA 3'
+? rango: 0\.000 \.\. 600\.000 kPa  amortiguamiento: 2\.50 s
+> pv
+> sim espera
+?num I=([0-9.]+) mA 17.3 17.4
+> sim api GET /api/sniff?since=0
+? STX\(maestro->equipo\)[^"]* cmd=18 bc=21
+? STX\(maestro->equipo\)[^"]* cmd=35 bc=9
+? ACK\(equipo->maestro\)[^"]* cmd=34 bc=6
+
+== el equipo responde: aviso (ajustado), error (fuera de limites) y el valor releido
+> wr 0 amortiguamiento 50
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+? AVISO rc 8: aviso: se ajusto al valor posible mas cercano\. Antes: amortiguamiento 2\.5 s\. Releido: amortiguamiento 32 s
+> wr 0 rango -500 600
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+? NO se escribio: rc 10: LRV demasiado bajo\. Antes: rango 0 \.\. 600 kPa\. Releido: rango 0 \.\. 600 kPa
+
+== protegido (dir 1) y bloqueo local (dir 2)
+> sim escenario protegido
+> sim dip escritura on
+> power on
+> sim tiempo paso 500
+> scan 2
+> sim espera
+> info 1
+> sim espera
+> info 2
+> sim espera
+> wr 1 tag NUEVO
+? equipo esta protegido contra escritura \(puente/interruptor del transmisor\)
+> wr 2 tag NUEVO
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+? NO se escribio: rc 16: acceso restringido \(bloqueado localmente o por otro maestro\)
+> sim equipos
+? equipo 1: dir 1 .*escrituras 0
+? equipo 2: dir 2 .*escrituras 1
+
+== el codigo de otro equipo no envia (multidrop)
+> sim escenario multidrop
+> sim dip escritura on
+> power on
+> sim tiempo paso 500
+> scan 3
+> sim espera
+> info 1
+> sim espera
+> info 2
+> sim espera
+> wr 1 tag UNO
+?set t1 confirmar ([0-9]+)
+> wr 2 tag DOS
+?set t2 confirmar ([0-9]+)
+> confirmar ${t1}
+? la confirmacion no corresponde a la escritura pendiente
+> sim equipos
+? equipo 1: .*escrituras 0
+? equipo 2: .*escrituras 0
+> confirmar ${t2}
+> sim tiempo paso 1500
+? dir 2 'TT-302' cmd 18: OK .*Releido: TAG 'DOS' \(coincide\)
+> sim equipos
+? equipo 1: .*escrituras 0
+? equipo 2: .*TAG 'DOS'.*escrituras 1
+
+== lazo vivo: el rango pide 'lazo en manual / bypass'; el TAG (informativo) no
+> sim escenario lazo_vivo
+> sim dip escritura on
+> sim tiempo paso 100
+> scan
+> sim espera
+> info
+> sim espera
+> wr 0 rango 0 200
+? lazo vivo: confirma que el lazo esta en manual / bypass autorizado \(CLI: agrega 'bypass' al final
+> wr 0 cero
+? lazo vivo: confirma que el lazo esta en manual
+> sim api POST /api/write/prepare {"dir":0,"campo":"rango","valor":"0 200","bypass":false}
+? "codigo":"NEEDS_LOOP_ACK"
+> sim equipos
+? escrituras 0
+> wr 0 rango 0 200 bypass
+? LAZO: bypass confirmado
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 2000
+? Releido: rango 0 \.\. 200 % \(coincide\)
+> wr 0 tag FT-206
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 2000
+? Releido: TAG 'FT-206' \(coincide\)
+> sim equipos
+? escrituras 2
+
+== la API: preparar, confirmar y el resultado releido
+> sim escenario banco_hart7
+> sim dip escritura on
+> power on
+> sim tiempo paso 500
+> sim api POST /api/scan {}
+> sim espera
+> sim api GET /api/device?addr=0
+> sim espera
+> sim api POST /api/write/prepare {"dir":0,"campo":"mensaje","valor":"Calibrado en banco"}
+? "estado":"pendiente","pendiente":\{"dir":0,"tag":"PT-101","campo":"mensaje","cmd":17
+? "riesgo":"informativo","antes":"mensaje 'CALDERA 2 LINEA PRINCIPAL'","despues":"mensaje 'CALIBRADO EN BANCO'"
+?set t "token":([0-9]+)
+> sim api POST /api/write/commit {"token":${t}}
+? \[api\] 202
+> sim tiempo paso 1500
+> sim api GET /api/write
+? "estado":"listo"
+? "terminada":true,"enviada":true,"respondio":true,"ok":true,"rc":0,"clase":"ok","rc_texto":"OK","eco_ok":true,"verificado":true
+? "releido":"mensaje 'CALIBRADO EN BANCO'"
+> sim equipos
+? equipo 1: dir 0 TAG 'PT-101' .*escrituras 1

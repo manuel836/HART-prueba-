@@ -11,7 +11,7 @@
 ? pagina de [0-9]+ bytes: <title>HART DIY</title>
 > sim api GET /api/state
 ? "modo":"LAZO","k1":false
-? "escritura":\{"dip":false,"compilada":true,"disponible":false\}
+? "escritura":\{"dip":false,"compilada":true,"disponible":true,"estado":"libre","seq":0\}
 ? "maestro":"secundario"
 ? "equipos":\[\]
 

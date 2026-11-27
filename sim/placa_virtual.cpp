@@ -16,6 +16,8 @@
 //   ? regex                 alguna línea de la salida del último '>' debe coincidir
 //   ! regex                 ninguna línea debe coincidir
 //   ?num regex min max      el primer grupo capturado debe quedar en [min, max]
+//   ?set nombre regex       guarda el primer grupo capturado; ${nombre} lo usa en un '>'
+//                           (p. ej. el código que da 'wr' para teclear 'confirmar ${token}')
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -26,6 +28,7 @@
 #include <deque>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <regex>
@@ -37,6 +40,7 @@
 #include "../firmware/hart_diy/src/app/app.h"
 #include "../firmware/hart_diy/src/app/cli.h"
 #include "../firmware/hart_diy/src/app/line_log.h"
+#include "../firmware/hart_diy/src/app/write_service.h"
 #include <filesystem>
 #include "canal_hart.h"
 #include "phy_analogica.h"
@@ -60,7 +64,8 @@ struct Firmware {
   Firmware(hal::BoardIO& io, hal::MeasIO& ads, hal::Clock& reloj, hal::KvStore& kv, hal::Console& con,
            hal::HartPhy& phy)
       : con_log(con, mensajes, reloj), app(io, ads, reloj, kv, con_log), master(phy), svc(master, cache, con_log),
-        modem(master, phy, con_log), buf(API_BUF), api(app, buf.data(), buf.size()) {
+        modem(master, phy, con_log), writer(app, master, svc, cache, con_log), buf(API_BUF),
+        api(app, buf.data(), buf.size()) {
     svc.set_frame_log(&tramas);
     api.set_logs(&mensajes, &tramas);
   }
@@ -72,6 +77,7 @@ struct Firmware {
   app::DeviceCache cache;
   app::HartService svc;
   app::ModemTools modem;
+  app::WriteService writer;
   std::vector<char> buf;
   app::Api api;
 };
@@ -212,6 +218,7 @@ public:
     fw_.reset(new Firmware(io_, ads_, reloj_, kv_, con, *phy_));
     fw_->app.attach_hart(fw_->master, fw_->svc);
     fw_->app.attach_modem(fw_->modem);
+    fw_->app.attach_writer(fw_->writer);
     fw_->app.begin();
     fw_->app.cli().add("sim", "sim ...", "comandos de la placa virtual (sim help)", cmd_sim_, this);
   }
@@ -337,11 +344,11 @@ private:
       const EquipoBus& q = *equipos_[i];
       const Device& d = q.dev;
       con.printf("[sim] equipo %u: dir %u TAG '%s' HART %u ID %06X  PV=%.3f  salida %.3f mA%s%s%s%s%s%s  "
-                 "peticiones %u respuestas %u bursts %u\n",
+                 "peticiones %u respuestas %u bursts %u escrituras %d\n",
                  (unsigned)(i + 1), d.poll, d.tag, d.hart_rev, (unsigned)d.dev_id, d.pv_now(), d.actual_ma(),
                  q.alimentado ? "" : "  SIN ALIMENTACION", q.burst ? "  burst" : "", q.sin_respuesta ? "  sin_respuesta" : "",
                  d.write_protect ? "  protegido" : "", d.locked ? "  bloqueo" : "", d.forced_ma >= 0 ? "  (forzada)" : "",
-                 q.peticiones, q.respuestas, q.bursts);
+                 q.peticiones, q.respuestas, q.bursts, d.writes_seen);
     }
   }
 
@@ -637,6 +644,7 @@ static int correr_guion(Placa& p, const std::string& ruta, bool verbose) {
   std::printf("== Guion %s\n", ruta.c_str());
   int ok = 0, mal = 0, nlinea = 0;
   std::string salida, linea;
+  std::map<std::string, std::string> vars;
   auto mostrar_salida = [&]() {
     std::printf("         salida del ultimo comando:\n");
     for (const auto& l : lineas_de(salida)) std::printf("         | %s\n", l.c_str());
@@ -648,10 +656,31 @@ static int correr_guion(Placa& p, const std::string& ruta, bool verbose) {
     if (t.rfind("==", 0) == 0) { std::printf("-- %s\n", recortar(t.substr(2)).c_str()); continue; }
     if (t[0] == '>') {
       std::string cmd = recortar(t.substr(1));
+      for (const auto& kv : vars) {        // ${nombre} -> lo capturado con ?set
+        std::string k = "${" + kv.first + "}";
+        for (size_t at = cmd.find(k); at != std::string::npos; at = cmd.find(k)) cmd.replace(at, k.size(), kv.second);
+      }
       std::printf("   > %s\n", cmd.c_str());
       p.con.captura.clear();
       p.ejecutar(cmd);
       salida = p.con.captura;
+      continue;
+    }
+    if (t.rfind("?set ", 0) == 0) {
+      std::string resto = recortar(t.substr(5));
+      size_t sp = resto.find_first_of(" \t");
+      std::string nombre = sp == std::string::npos ? "" : resto.substr(0, sp);
+      std::string rx = sp == std::string::npos ? "" : recortar(resto.substr(sp));
+      bool paso = false;
+      try {
+        std::regex re(rx);
+        std::smatch m;
+        for (const auto& l : lineas_de(salida))
+          if (std::regex_search(l, m, re) && m.size() >= 2) { vars[nombre] = m[1].str(); paso = true; break; }
+      } catch (const std::regex_error&) {}
+      std::printf("   %s %s%s\n", paso ? "ok   " : "FALLA", t.c_str(), paso ? (" -> " + vars[nombre]).c_str() : "");
+      if (paso) ok++;
+      else { mal++; std::printf("         (linea %d)\n", nlinea); mostrar_salida(); }
       continue;
     }
     bool es_num = t.rfind("?num", 0) == 0;
