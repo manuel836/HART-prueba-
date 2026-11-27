@@ -27,7 +27,15 @@ $(WEB_OBJ): servidor_web.cpp servidor_web.h third_party/cpp-httplib/httplib.h
 CAP_STX = capturas/s2_autoprueba.txt
 CAP_ACK = capturas/s2_banco.txt capturas/s2_ruido_alto.txt
 
-test: guiones capturas
+test: guiones capturas persistencia
+
+# Los ajustes y la calibración sobreviven a reiniciar placa_virtual (otro proceso, mismo --kv)
+PERSIST_KV = capturas/kv_persistencia.json
+persistencia: placa_virtual
+	@mkdir -p capturas && rm -f $(PERSIST_KV)
+	@./placa_virtual --kv $(PERSIST_KV) --script pruebas/persistencia/1_guardar.txt
+	@test -f $(PERSIST_KV) || { echo "FALLA: no se creo $(PERSIST_KV)"; exit 1; }
+	@./placa_virtual --kv $(PERSIST_KV) --script pruebas/persistencia/2_verificar.txt
 
 guiones: placa_virtual
 	@fallas=0; for g in $(GUIONES); do ./placa_virtual --script $$g || fallas=1; done; exit $$fallas
@@ -70,4 +78,4 @@ clean:
 	rm -f placa_virtual placa_virtual.exe $(WEB_OBJ)
 	rm -rf capturas
 
-.PHONY: all test guiones capturas capturas-py web-test ui-check clean
+.PHONY: all test guiones capturas persistencia capturas-py web-test ui-check clean

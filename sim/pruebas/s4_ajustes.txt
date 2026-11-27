@@ -1,0 +1,222 @@
+# S4 — Ajustes y calibración (docs/PLAN.md). Aceptación: tras 'cal ma' el error queda en
+# ± 0.01 mA; los ajustes sobreviven a reiniciar (aquí 'sim reiniciar'; entre procesos lo
+# prueba 'make -C sim persistencia'); el barrido encuentra los equipos de multidrop.
+# Además: que los ajustes del módem de verdad cambian lo que pasa en el lazo (canal analógico).
+
+== ajustes de fabrica, rangos y la clave del WiFi que nunca se muestra
+> sim escenario sin_nada
+> set
+? tx_amp      46  \(30..70 cuentas del DAC; ~425 mVpp sobre 250 ohm\)
+? cd_on      165  \(100..330 cuentas; ~100 mVpp en el lazo\)
+? maestro    secundario
+? wifi_ssid  'HART-DIY'
+? wifi_clave DE FABRICA: cambiala
+> set tx_amp 75
+? tx_amp debe ser un entero de 30 a 70 cuentas del DAC \(de fabrica 46\)
+> set dac_centro 200
+? dac_centro debe ser un entero de 80 a 124
+> set cd_off 200
+? cd_off \(200\) debe quedar al menos 10 cuentas abajo de cd_on \(165\).*'set cd <on> <off>'
+> set maestro jefe
+? maestro debe ser 'secundario' \(recomendado\) o 'primario'
+> set volumen 3
+? no existe el ajuste 'volumen'
+> set wifi_clave corta
+? wifi_clave debe tener de 8 a 63 caracteres
+> set tx_amp 55
+? \[ajustes\] tx_amp = 55: guardado \(~508 mVpp sobre 250 ohm\)
+> set wifi_ssid HART DIY Taller
+? wifi_ssid = 'HART DIY Taller': guardado; se aplica al reiniciar la placa
+> set wifi_clave Mantenimiento2026
+? wifi_clave cambiada \(17 caracteres\): guardada; se aplica al reiniciar la placa
+! Mantenimiento2026
+> set
+? tx_amp      55
+? wifi_clave configurada \(no se muestra\)
+! Mantenimiento2026
+> sim api GET /api/settings
+? "tx_amp":55,"dac_centro":102,"cd_on":165,"cd_off":140,"maestro":"secundario","wifi_ssid":"HART DIY Taller","wifi_clave_de_fabrica":false
+! Mantenimiento2026
+
+== los ajustes sobreviven a reiniciar el ESP32
+> sim reiniciar
+? \[placa\] ajustes guardados: tx_amp 55, dac_centro 102, cd_on 165, cd_off 140, maestro secundario, WiFi 'HART DIY Taller'
+> set
+? tx_amp      55
+? wifi_clave configurada
+> set fabrica
+? valores de fabrica restaurados \(la calibracion de mA/V no cambia
+> sim reiniciar
+! ajustes guardados
+> set
+? tx_amp      46
+? wifi_clave DE FABRICA
+
+== la API: todo o nada y con el porque
+> sim api POST /api/settings {"tx_amp":60,"cd_on":999}
+? \[api\] 400
+? cd_on debe ser un entero de 100 a 330
+> sim api GET /api/settings
+? "tx_amp":46
+> sim api POST /api/settings {"tx_amp":50,"maestro":"secundario"}
+? \[api\] 200
+? "guardado":true,"cambiados":2,"tx_amp":50
+> sim api POST /api/settings/fabrica {}
+? "tx_amp":46
+
+== tx_amp cambia de verdad la amplitud en el lazo (autoprueba_250, canal analogico)
+> sim escenario autoprueba_250
+> tone 1200 1500
+> sim tiempo paso 100
+> level 1
+> sim espera
+?num ~([0-9]+) mVpp en el lazo 400 450
+> sim tiempo paso 1000
+> set tx_amp 60
+? ~554 mVpp sobre 250 ohm
+> tone 1200 1500
+> sim tiempo paso 100
+> level 1
+> sim espera
+?num ~([0-9]+) mVpp en el lazo 525 585
+> sim tiempo paso 1000
+> selftest 20
+> sim espera
+? selftest: 20/20 ecos correctos
+> set tx_amp 46
+
+== cd_on/cd_off cambian de verdad lo que se oye (ruido_alto: transmisor de 150 mVpp)
+> sim escenario ruido_alto
+> power on
+> sim tiempo paso 500
+> scan
+> sim espera
+? TAG 'PT-101'
+> set cd 300 260
+? cd = 300 260: guardado \(ON ~182 / OFF ~158 mVpp en el lazo\)
+> pv
+> sim espera
+? dir 0 cmd 3: sin respuesta \(3 intentos\)
+> set cd 165 140
+> pv
+> sim espera
+? PV=500\.000 kPa
+> sim api POST /api/level {"s":2}
+? \[api\] 202
+> sim espera
+? umbrales ON 165 / OFF 140 cuentas
+> sim api GET /api/level
+? "midiendo":false,"resultado":\{"seq":1
+? "cd_on_mvpp":100,"cd_off_mvpp":85
+
+== nivel en mVpp desde la API con portadora (banco_analogico: nuestro eco en ALIMENTAR)
+> sim escenario banco_analogico
+> power on
+> sim tiempo paso 500
+> scan
+> sim espera
+> bench 10
+> sim api POST /api/level {"s":2}
+> sim espera
+> sim api GET /api/level
+?num "pico_mvpp":([0-9]+) 430 560
+?num "portadora_pct":([0-9]+) 40 100
+
+== maestro primario: el bit 7 de la direccion cambia (y vuelve a secundario)
+> sim escenario banco_hart7
+> power on
+> sim tiempo paso 500
+> set maestro primario
+? AVISO: como maestro PRIMARIO
+> scan
+> sim espera
+> sim api GET /api/sniff?since=0
+? "eco":true,"texto":"OK  STX\(maestro->equipo\) dir=0 M1 cmd=0
+! M2 cmd=0
+> set maestro secundario
+> sim api GET /api/stats
+? "rol":"secundario"
+
+== banco_hart7: calibracion de mA desde la API -> error <= 0.01 mA
+> sim tx 4
+> sim tiempo paso 500
+> sim api POST /api/cal {"accion":"iniciar","tipo":"ma","ref1":4.000,"ref2":20.000}
+? \[api\] 202
+? "paso":"midiendo_1"
+> sim tiempo paso 600
+> sim api GET /api/cal
+? "paso":"esperando"
+? punto 1: la placa mide 4\.0[0-9]+ mA sin calibrar \(patron 4\.000 mA\)
+> sim tx 20
+> sim tiempo paso 500
+> sim api POST /api/cal {"accion":"siguiente"}
+? \[api\] 202
+> sim tiempo paso 600
+? \[cal\] calibracion de mA guardada: ganancia 0\.99[0-9]+
+> sim tx 12
+> sim tiempo paso 800
+> sim medir
+?num patron: I=([0-9.]+) mA 11.999 12.001
+> meas
+?num I=([0-9.]+) mA 11.99 12.01
+> sim tx 4
+> sim tiempo paso 800
+> meas
+?num I=([0-9.]+) mA 3.99 4.01
+> sim tx 20
+> sim tiempo paso 800
+> meas
+?num I=([0-9.]+) mA 19.99 20.01
+
+== banco_hart7: calibracion de V desde la API (voltimetro en bornes) -> error <= 0.02 V
+> sim tx 4
+> sim tiempo paso 800
+> sim medir
+? V=21\.310 V
+> sim api POST /api/cal {"accion":"iniciar","tipo":"v","ref1":21.310,"ref2":15.920}
+? \[api\] 202
+> sim tiempo paso 600
+> sim tx 20
+> sim tiempo paso 800
+> sim api POST /api/cal {"accion":"siguiente"}
+> sim tiempo paso 600
+? \[cal\] calibracion de V guardada
+> sim tx 12
+> sim tiempo paso 800
+> sim medir
+? V=18\.580 V
+> meas
+?num V=([0-9.]+) V 18.56 18.60
+> sim api GET /api/cal
+? "de_fabrica":false
+> sim reiniciar
+? Calibracion de mA/V: guardada
+
+== barrido 0..63 (multidrop_63): los 5 equipos, una direccion callada se intenta una vez
+> sim escenario multidrop_63
+> power on
+> sim tiempo paso 500
+> sim api POST /api/scan {"max":63}
+? \[api\] 202
+> sim espera
+?num scan: 5 equipo\(s\) en 0..63 \(([0-9.]+) s\) 30 45
+? dir 9: Rosemount \(0x26\) tipo 0x0C ID 400009 HART 5  TAG 'TT-409'
+? dir 63: .* TAG 'PT-463'
+> sim api GET /api/export?fmt=csv
+? ^4,"PT-401"
+? ^9,"TT-409"
+? ^22,"LT-422"
+? ^47,"FT-447"
+? ^63,"PT-463"
+> sim escenario multidrop
+> power on
+> sim tiempo paso 500
+> scan 15
+> sim espera
+?num scan: 3 equipo\(s\) en 0..15 \(([0-9.]+) s\) 5 15
+
+== bitacora descargable (texto)
+> sim api GET /api/log?fmt=txt
+? \[api\] 200 text/plain; charset=utf-8  archivo=bitacora_hart.txt
+? ^Bitacora HART DIY 0\.4\.0 \(S4\)
+? ^t=\s+[0-9.]+  \[hart\] scan: 3 equipo\(s\) en 0..15

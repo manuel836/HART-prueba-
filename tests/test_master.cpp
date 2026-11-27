@@ -269,6 +269,53 @@ static void test_service() {
   CHECK(con2.has("ningun equipo respondio") && c2.count() == 0);
 }
 
+static void test_sweep() {
+  SECTION("Barrido (S4): una direccion callada se intenta una vez; si se oye algo, se reintenta");
+  {
+    Rig r;
+    r.bus.responder = nullptr;
+    CHECK(r.m.request(hart::Address::polling(5, false), 0, nullptr, 0, true) && r.run_until_done());
+    CHECK(r.m.result() == HartMaster::Result::NO_RESPONSE && r.m.attempts() == 1 && r.bus.sent.size() == 1);
+  }
+  {
+    Rig r;   // trama con errores: hay alguien, se reintenta como siempre
+    r.corrupt = 1;
+    CHECK(r.m.request(hart::Address::polling(0, false), 0, nullptr, 0, true) && r.run_until_done());
+    CHECK(r.m.result() == HartMaster::Result::OK && r.m.attempts() == 2);
+    r.m.clear();
+    r.busy = 1;   // ocupado: también
+    CHECK(r.m.request(hart::Address::polling(0, false), 0, nullptr, 0, true) && r.run_until_done());
+    CHECK(r.m.result() == HartMaster::Result::OK && r.m.attempts() == 2);
+  }
+  auto sweep = [](Rig& r, uint8_t max, app::DeviceCache& cache, BufCon& con) {
+    app::HartService s(r.m, cache, con);
+    CHECK(s.start_scan(max));
+    uint32_t t0 = r.bus.now;
+    for (uint32_t k = 0; k < 200000 && s.busy(); k++) { r.bus.now++; r.bus.step(); r.m.tick(r.bus.now); s.tick(r.bus.now); }
+    return r.bus.now - t0;
+  };
+  {
+    Rig r;
+    r.dev.poll = 3;
+    r.dev.loop_current_on = false;
+    app::DeviceCache cache;
+    BufCon con;
+    uint32_t ms = sweep(r, 15, cache, con);
+    std::printf("    barrido 0..15 con un equipo en la dir 3: %u tramas, %.1f s\n", (unsigned)r.bus.sent.size(), ms / 1000.0);
+    CHECK(cache.count() == 1 && cache.get(3) && con.has("1 equipo(s) en 0..15"));
+    CHECK(r.bus.sent.size() == 17);          // 16 cmd 0 (uno por direccion) + el cmd 13 del encontrado
+    CHECK(ms < 12000);
+  }
+  {
+    Rig r;   // una sola dirección (scan, scan 0): los 3 intentos de siempre
+    r.bus.responder = nullptr;
+    app::DeviceCache cache;
+    BufCon con;
+    sweep(r, 0, cache, con);
+    CHECK(r.bus.sent.size() == 3 && con.has("ningun equipo respondio en 0..0"));
+  }
+}
+
 static void test_echo_test() {
   SECTION("Autoprueba de eco (selftest): cmd 11 de difusion, sin respuesta de nadie");
   {
@@ -336,6 +383,7 @@ int main() {
   test_bus_turns();
   test_listen_only();
   test_service();
+  test_sweep();
   test_echo_test();
   test_modem_tools();
   std::printf("\nRESULTADO (maestro): %d verificaciones OK, %d fallas\n", g_ok, g_fail);

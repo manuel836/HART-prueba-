@@ -131,6 +131,22 @@ def main():
         st, h, j = pedir_json("GET", "/api/export?fmt=json")
         check(st == 200 and j["equipos"][0]["tag"] == "PT-101" and j["equipos"][0]["info_completa"], "JSON del inventario")
 
+        print("== ajustes y bitacora (S4)")
+        st, _, j = pedir_json("GET", "/api/settings")
+        check(st == 200 and j["tx_amp"] == 46 and j["wifi_clave_de_fabrica"] is True, "GET /api/settings (de fabrica)")
+        st, _, j = pedir_json("POST", "/api/settings", {"tx_amp": 50, "wifi_clave": "Mantenimiento2026"})
+        check(st == 200 and j["guardado"] and j["tx_amp"] == 50 and j["wifi_clave_de_fabrica"] is False,
+              "POST /api/settings guarda y aplica")
+        _, _, b = pedir("GET", "/api/settings")
+        check(b"Mantenimiento2026" not in b, "la clave del WiFi nunca sale de la placa")
+        st, _, j = pedir_json("POST", "/api/settings", {"tx_amp": 99})
+        check(st == 400 and "30 a 70" in j.get("error", ""), f"tx_amp fuera de rango -> {st}")
+        st, _, j = pedir_json("POST", "/api/settings/fabrica", {})
+        check(st == 200 and j["tx_amp"] == 46, "ajustes de fabrica")
+        st, h, b = pedir("GET", "/api/log?fmt=txt")
+        check(st == 200 and 'filename="bitacora_hart.txt"' in h.get("Content-Disposition", "") and
+              b.startswith(b"Bitacora HART DIY") and b"[hart] scan: 1 equipo(s)" in b, "bitacora descargable (txt)")
+
         print("== errores y vuelta a LAZO")
         st, h, _ = pedir("DELETE", "/api/state")
         check(st == 405 and h.get("Allow") == "GET", f"DELETE /api/state -> {st} Allow: {h.get('Allow')}")

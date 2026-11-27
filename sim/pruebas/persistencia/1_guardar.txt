@@ -1,0 +1,27 @@
+# Persistencia (S4), parte 1: un placa_virtual cambia ajustes y calibra. Todo queda en el
+# archivo de --kv (en el ESP32: NVS). Lo corre 'make -C sim persistencia' junto con la parte 2.
+
+== proceso 1: ajustes
+> set tx_amp 52
+? tx_amp = 52: guardado
+> set cd 180 150
+? cd = 180 150: guardado
+> set maestro primario
+? maestro = primario: guardado
+> set wifi_ssid HART-TALLER
+> set wifi_clave Mantenimiento2026
+? guardada
+
+== proceso 1: calibracion de mA en banco
+> sim escenario banco_hart7
+> power on
+> sim tiempo paso 500
+> sim tx 4
+> sim tiempo paso 500
+> cal ma 4.000 20.000
+> sim tiempo paso 600
+> sim tx 20
+> sim tiempo paso 500
+> cal sig
+> sim tiempo paso 600
+? \[cal\] calibracion de mA guardada

@@ -1,0 +1,31 @@
+# Persistencia (S4), parte 2: OTRO proceso placa_virtual con el mismo --kv. Los ajustes y la
+# calibración que guardó la parte 1 deben seguir ahí.
+
+== proceso 2: los ajustes siguen ahi
+> set
+? tx_amp      52
+? cd_on      180
+? cd_off     150
+? maestro    primario
+? wifi_ssid  'HART-TALLER'
+? wifi_clave configurada \(no se muestra\)
+! Mantenimiento2026
+> cal
+? cal mA: ganancia 0\.99[0-9]+
+> sim reiniciar
+? Calibracion de mA/V: guardada
+? ajustes guardados: tx_amp 52, dac_centro 102, cd_on 180, cd_off 150, maestro primario, WiFi 'HART-TALLER'
+
+== proceso 2: la calibracion sigue valiendo (error <= 0.01 mA a 12 mA)
+> sim escenario banco_hart7
+> power on
+> sim tiempo paso 500
+> sim tx 12
+> sim tiempo paso 800
+> meas
+?num I=([0-9.]+) mA 11.99 12.01
+
+== proceso 2: deja todo de fabrica
+> set fabrica
+> cal borrar
+? calibracion de fabrica
