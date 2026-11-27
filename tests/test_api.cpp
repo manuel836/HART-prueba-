@@ -98,13 +98,15 @@ static bool has(const std::string& s, const char* sub) { return s.find(sub) != s
 // ------------------------------------------------------------------ banco
 struct Rig {
   FakeBoard board; FakeAds ads; FakeClock clock; MemKv kv; BufCon out;
-  app::LineLog mensajes, tramas;
+  app::MessageLog mensajes;
+  app::FrameLog tramas;
   app::LogConsole con{out, mensajes, clock};
   app::App app;
   FakeBus bus;
   app::HartMaster master{bus};
   app::DeviceCache cache;
   app::HartService svc{master, cache, con};
+  app::ModemTools modem{master, bus, con};
   std::vector<char> buf;
   app::Api api;
   sim::Device dev;
@@ -117,6 +119,7 @@ struct Rig {
     ads.board = &board;
     if (with_hart) {
       app.attach_hart(master, svc);
+      app.attach_modem(modem);
       svc.set_frame_log(&tramas);
       bus.responder = [this](const hart::Frame& f) {
         if (!device_on) return Bytes();
@@ -227,7 +230,7 @@ static void test_args() {
 
 static void test_line_log() {
   SECTION("LineLog y LogConsole: anillo, secuencias y UTF-8");
-  app::LineLog g;
+  app::LineLogN<32> g;
   char t[32];
   for (int i = 1; i <= 40; i++) { std::snprintf(t, sizeof t, "linea %d", i); g.add((uint32_t)i, t); }
   CHECK(g.seq() == 40 && g.oldest() == 9 && g.get(8) == nullptr && g.get(41) == nullptr);
@@ -239,7 +242,7 @@ static void test_line_log() {
   CHECK(l && std::strlen(l->text) < (size_t)app::LineLog::LEN && std::strlen(l->text) % 2 == 0);
   FakeClock c; c.t = 77;
   BufCon real;
-  app::LineLog m;
+  app::LineLogN<32> m;
   app::LogConsole lc(real, m, c);
   lc.write("ab");
   lc.write("c\nde\n\n");
@@ -501,6 +504,149 @@ static void test_latin1_and_multidrop() {
   CHECK(r.only_reads_sent());
 }
 
+// ------------------------------------------------------------------- S4
+static void test_body_text() {
+  SECTION("Cuerpo: texto, escapes y flotantes");
+  char t[32];
+  float f = 0;
+  CHECK(app::body_get_text("{\"wifi_ssid\":\"Taller \\\"A\\\"\"}", "wifi_ssid", t, sizeof t) && std::string(t) == "Taller \"A\"");
+  CHECK(app::body_get_text("{\"x\":\"a\\u0041\\/b\"}", "x", t, sizeof t) && std::string(t) == "aA/b");
+  CHECK(!app::body_get_text("{\"x\":\"\\u00e1\"}", "x", t, sizeof t));          // fuera de ASCII escapado
+  CHECK(!app::body_get_text("{\"x\":\"sin cerrar}", "x", t, sizeof t));
+  CHECK(app::body_get_text("{\"tx_amp\": 55 }", "tx_amp", t, sizeof t) && std::string(t) == "55");
+  CHECK(app::body_get_float("{\"ref1\":4.000,\"ref2\":2e1}", "ref2", f) && std::fabs(f - 20.0f) < 1e-6f);
+  CHECK(!app::body_get_float("{\"ref1\":\"cuatro\"}", "ref1", f) && !app::body_get_float("{}", "ref1", f));
+}
+
+static void test_settings_api() {
+  SECTION("Ajustes por la API: todo o nada, la clave del WiFi nunca sale, maestro pendiente");
+  Rig r;
+  Rig::R g = r.call("GET", "/api/settings");
+  CHECK(g.status == 200 && json_valid(g.body) && has(g.body, "\"tx_amp\":46") && has(g.body, "\"wifi_clave_de_fabrica\":true"));
+  CHECK(has(g.body, "\"rangos\":{\"tx_amp\":[30,70]") && has(g.body, "\"tx_250_ohm\":425") && !has(g.body, WIFI_AP_PASS));
+  Rig::R a = r.call("POST", "/api/settings", "{\"tx_amp\":55,\"maestro\":\"primario\"}");
+  CHECK(a.status == 200 && has(a.body, "\"guardado\":true,\"cambiados\":2") && r.master.primary() && r.kv.m["tx_amp"] == "55");
+  Rig::R b = r.call("POST", "/api/settings", "{\"tx_amp\":60,\"cd_on\":999}");     // todo o nada
+  CHECK(b.status == 400 && has(b.body, "cd_on debe ser") && r.app.settings().tx_amp == 55);
+  Rig::R c = r.call("POST", "/api/settings", "{\"cd_on\":150,\"cd_off\":145}");
+  CHECK(c.status == 400 && has(c.body, "al menos 10 cuentas abajo") && r.app.settings().cd_on == HART_CD_ON_COUNTS);
+  CHECK(r.call("POST", "/api/settings", "{\"cd_on\":200,\"cd_off\":170}").status == 200 && r.app.settings().cd_off == 170);
+  CHECK(r.call("POST", "/api/settings", "{}").status == 400);
+  CHECK(r.call("POST", "/api/settings", "{\"tx_amp\":\"x\"}").status == 400);
+  Rig::R w = r.call("POST", "/api/settings", "{\"wifi_ssid\":\"Taller \\\"A\\\"\",\"wifi_clave\":\"Mantenimiento2026\"}");
+  CHECK(w.status == 200 && json_valid(w.body) && has(w.body, "\"wifi_ssid\":\"Taller \\\"A\\\"\""));
+  CHECK(has(w.body, "\"wifi_clave_de_fabrica\":false") && !has(w.body, "Mantenimiento2026"));
+  CHECK(!has(r.call("GET", "/api/settings").body, "Mantenimiento2026") && !has(r.call("GET", "/api/state").body, "Mantenimiento2026"));
+  CHECK(has(r.call("GET", "/api/state").body, "\"ajustes\":{\"wifi_clave_de_fabrica\":false}"));
+  CHECK(r.call("POST", "/api/settings", "{\"wifi_clave\":\"corta\"}").status == 400);
+  // de fábrica (la calibración no cambia)
+  Rig::R f = r.call("POST", "/api/settings/fabrica", "{}");
+  CHECK(f.status == 200 && has(f.body, "\"tx_amp\":46") && has(f.body, "\"maestro\":\"secundario\"") && !r.master.primary());
+  CHECK(r.call("GET", "/api/settings/fabrica").status == 405);
+  // maestro primario con una transacción en curso: se aplica al quedar libre
+  r.bench();
+  r.call("POST", "/api/power", "{\"on\":true}");
+  r.run(500);
+  r.call("POST", "/api/scan", "{}");
+  r.run(30);
+  CHECK(r.master.busy());
+  Rig::R p = r.call("POST", "/api/settings", "{\"maestro\":\"primario\"}");
+  CHECK(p.status == 200 && has(p.body, "\"aplicado\":false") && !r.master.primary());
+  r.run_until_idle();
+  r.run(5);
+  CHECK(r.master.primary() && has(r.call("GET", "/api/settings").body, "\"aplicado\":true"));
+  CHECK(r.only_reads_sent());
+}
+
+static void test_cal_api() {
+  SECTION("Calibracion por la API: iniciar, siguiente, cancelar, borrar");
+  Rig r;
+  auto set_ma = [&](float real) { r.ads.shunt_closed = ma_counts(real * 1.01f + 0.02f); };
+  r.ads.term_closed = v_counts(18.6f);
+  set_ma(4.0f);
+  r.run(200);
+  r.call("POST", "/api/power", "{\"on\":true}");
+  r.run(500);
+  Rig::R g = r.call("GET", "/api/cal");
+  CHECK(g.status == 200 && json_valid(g.body) && has(g.body, "\"activa\":false") && has(g.body, "\"de_fabrica\":true"));
+  CHECK(r.call("POST", "/api/cal", "{}").status == 400);
+  CHECK(r.call("POST", "/api/cal", "{\"accion\":\"bailar\"}").status == 400);
+  CHECK(r.call("POST", "/api/cal", "{\"accion\":\"iniciar\",\"tipo\":\"mA\",\"ref1\":4,\"ref2\":20}").status == 400);
+  CHECK(r.call("POST", "/api/cal", "{\"accion\":\"iniciar\",\"tipo\":\"ma\",\"ref1\":4}").status == 400);
+  Rig::R sep = r.call("POST", "/api/cal", "{\"accion\":\"iniciar\",\"tipo\":\"ma\",\"ref1\":4,\"ref2\":5}");
+  CHECK(sep.status == 409 && has(sep.body, "separados al menos 4 mA"));
+  CHECK(r.call("POST", "/api/cal", "{\"accion\":\"siguiente\"}").status == 409);
+  Rig::R i = r.call("POST", "/api/cal", "{\"accion\":\"iniciar\",\"tipo\":\"ma\",\"ref1\":4.000,\"ref2\":20.000}");
+  CHECK(i.status == 202 && has(i.body, "\"paso\":\"midiendo_1\"") && has(i.body, "\"de\":16"));
+  CHECK(has(r.call("GET", "/api/state").body, "\"cal\":{\"activa\":true"));
+  r.run(400);
+  Rig::R e = r.call("GET", "/api/cal");
+  CHECK(has(e.body, "\"paso\":\"esperando\"") && has(e.body, "\"crudo1\":4.06") && has(e.body, "punto 1: la placa mide"));
+  set_ma(20.0f);
+  r.run(200);
+  CHECK(r.call("POST", "/api/cal", "{\"accion\":\"siguiente\"}").status == 202);
+  r.run(400);
+  Rig::R d = r.call("GET", "/api/cal");
+  CHECK(json_valid(d.body) && has(d.body, "\"activa\":false") && has(d.body, "calibracion de mA guardada") &&
+        has(d.body, "\"de_fabrica\":false"));
+  set_ma(12.0f);
+  r.run(200);
+  CHECK(has(r.call("GET", "/api/meas").body, "\"ma\":12.000"));      // ± 0.01 mA despues de calibrar
+  CHECK(r.call("POST", "/api/cal", "{\"accion\":\"cancelar\"}").status == 409);
+  CHECK(r.call("POST", "/api/cal", "{\"accion\":\"iniciar\",\"tipo\":\"v\",\"ref1\":21,\"ref2\":16}").status == 202);
+  Rig::R x = r.call("POST", "/api/cal", "{\"accion\":\"cancelar\"}");
+  CHECK(x.status == 200 && has(x.body, "cancelada por el usuario"));
+  Rig::R z = r.call("POST", "/api/cal", "{\"accion\":\"borrar\"}");
+  CHECK(z.status == 200 && has(z.body, "\"de_fabrica\":true") && r.app.meas().cal().ma_gain == 1.0f);
+}
+
+static void test_level_and_log_api() {
+  SECTION("Nivel en mVpp y bitacora (paginada y en texto)");
+  Rig r;
+  Rig::R n0 = r.call("GET", "/api/level");
+  CHECK(n0.status == 200 && has(n0.body, "\"midiendo\":false,\"resultado\":null"));
+  CHECK(r.call("POST", "/api/level", "{\"s\":11}").status == 400);
+  CHECK(r.call("POST", "/api/level", "{\"s\":1}").status == 202);
+  Rig::R busy = r.call("POST", "/api/level", "{}");
+  CHECK(busy.status == 409 && has(busy.body, "ya se esta midiendo"));
+  CHECK(has(r.call("GET", "/api/level").body, "\"midiendo\":true"));
+  r.run(1100);
+  Rig::R n1 = r.call("GET", "/api/level");
+  CHECK(json_valid(n1.body) && has(n1.body, "\"midiendo\":false,\"resultado\":{\"seq\":1") &&
+        has(n1.body, "\"portadora_pct\":0") && has(n1.body, "\"cd_on_mvpp\":100"));
+  CHECK(has(r.out.out, "umbrales ON 165 / OFF 140"));
+  r.call("POST", "/api/settings", "{\"cd_on\":200,\"cd_off\":180}");
+  r.call("POST", "/api/level", "{\"s\":1}");
+  r.run(1100);
+  CHECK(has(r.call("GET", "/api/level").body, "\"cd_on_mvpp\":121") && has(r.out.out, "umbrales ON 200 / OFF 180"));
+  // bitácora: 70 líneas -> páginas de 40
+  for (int i = 0; i < 70; i++) r.app.cli().exec("meas");
+  uint32_t first = r.mensajes.oldest();
+  char q[48];
+  std::snprintf(q, sizeof q, "/api/log?since=%u", (unsigned)(first - 1));
+  Rig::R p1 = r.call("GET", q);
+  CHECK(json_valid(p1.body) && has(p1.body, "\"mas\":true"));
+  size_t a = p1.body.find("\"seq\":");
+  uint32_t s1 = (uint32_t)std::atoi(p1.body.c_str() + a + 6);
+  CHECK(s1 == first + 39);
+  std::snprintf(q, sizeof q, "/api/log?since=%u", (unsigned)s1);
+  Rig::R p2 = r.call("GET", q);
+  CHECK(json_valid(p2.body) && has(p2.body, "\"mas\":false"));
+  Rig::R t = r.call("GET", "/api/log?fmt=txt");
+  CHECK(t.status == 200 && t.type.rfind("text/plain", 0) == 0 && t.file == "bitacora_hart.txt");
+  CHECK(t.body.rfind("Bitacora HART DIY", 0) == 0 && has(t.body, "  I=") && has(t.body, "\r\nt="));
+  int lines = 0;
+  for (char ch : t.body) lines += ch == '\n';
+  CHECK(lines == 1 + (int)(r.mensajes.seq() - r.mensajes.oldest() + 1));   // encabezado + todas (caben)
+  Rig vacia(false);
+  vacia.mensajes.clear();
+  CHECK(vacia.call("GET", "/api/log?fmt=txt").status == 404);
+  Rig chico(true, 4096);            // con un búfer chico se omiten las viejas y se dice
+  for (int i = 0; i < 60; i++) chico.app.cli().exec("meas");
+  Rig::R tc = chico.call("GET", "/api/log?fmt=txt");
+  CHECK(tc.status == 200 && has(tc.body, "lineas viejas: no caben") && tc.body.size() < 4096);
+}
+
 int main() {
   test_json_out();
   test_args();
@@ -512,6 +658,10 @@ int main() {
   test_live_yields();
   test_sniff_and_logs();
   test_latin1_and_multidrop();
+  test_body_text();
+  test_settings_api();
+  test_cal_api();
+  test_level_and_log_api();
   std::printf("\nRESULTADO (api): %d verificaciones OK, %d fallas\n", g_ok, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

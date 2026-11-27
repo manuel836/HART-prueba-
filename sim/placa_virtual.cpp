@@ -64,7 +64,8 @@ struct Firmware {
     svc.set_frame_log(&tramas);
     api.set_logs(&mensajes, &tramas);
   }
-  app::LineLog mensajes, tramas;
+  app::MessageLog mensajes;
+  app::FrameLog tramas;
   app::LogConsole con_log;
   app::App app;
   app::HartMaster master;

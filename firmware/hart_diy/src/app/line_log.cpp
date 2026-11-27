@@ -14,7 +14,7 @@ static size_t utf8_cut(const char* s, size_t n, size_t max) {
 
 void LineLog::add(uint32_t t, const char* text, uint8_t flags) {
   seq_++;
-  Line& l = lines_[(seq_ - 1) % CAP];
+  Line& l = lines_[(seq_ - 1) % (uint32_t)cap_];
   l.seq = seq_;
   l.t = t;
   l.flags = flags;
@@ -25,7 +25,7 @@ void LineLog::add(uint32_t t, const char* text, uint8_t flags) {
 
 const LineLog::Line* LineLog::get(uint32_t s) const {
   if (s == 0 || s > seq_ || s < oldest()) return nullptr;
-  const Line& l = lines_[(s - 1) % CAP];
+  const Line& l = lines_[(s - 1) % (uint32_t)cap_];
   return l.seq == s ? &l : nullptr;
 }
 
