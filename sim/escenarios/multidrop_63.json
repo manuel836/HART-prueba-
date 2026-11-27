@@ -1,0 +1,20 @@
+{
+  "nombre": "multidrop_63",
+  "descripcion": "banco en ALIMENTAR con 5 transmisores en multidrop repartidos en 0..63: HART 7 en las direcciones 4, 22, 47 y 63 y uno HART 5 en la 9 (cada uno fijo en 4 mA); para el barrido 0..63 de S4",
+  "carga": "tx2",
+  "tx_vmin": 10.5,
+  "jp1": true, "jp2": false,
+  "dip_armar": true, "dip_escritura": false,
+  "equipos": [
+    { "tag": "PT-401", "descriptor": "PRESION SEPARADOR", "poll": 4, "hart": 7, "fabricante": 38, "tipo": 6, "id": 4194305,
+      "pv": 310.0, "unidades": 12, "lrv": 0.0, "urv": 600.0, "corriente_lazo": false, "dac_a": 1.0, "dac_b": 0.003 },
+    { "tag": "TT-409", "descriptor": "TEMP SEPARADOR", "poll": 9, "hart": 5, "fabricante": 38, "tipo": 12, "id": 4194313,
+      "pv": 48.2, "unidades": 32, "lrv": 0.0, "urv": 150.0, "dac_a": 1.0, "dac_b": -0.002 },
+    { "tag": "LT-422", "descriptor": "NIVEL SEPARADOR", "poll": 22, "hart": 7, "fabricante": 38, "tipo": 6, "id": 4194326,
+      "pv": 61.0, "unidades": 57, "lrv": 0.0, "urv": 100.0, "corriente_lazo": false, "dac_a": 1.0, "dac_b": 0.001 },
+    { "tag": "FT-447", "descriptor": "FLUJO GAS", "poll": 47, "hart": 7, "fabricante": 38, "tipo": 6, "id": 4194351,
+      "pv": 1250.0, "unidades": 19, "lrv": 0.0, "urv": 2500.0, "corriente_lazo": false, "dac_a": 1.0, "dac_b": 0.0 },
+    { "tag": "PT-463", "descriptor": "PRESION DESCARGA", "poll": 63, "hart": 7, "fabricante": 38, "tipo": 6, "id": 4194367,
+      "pv": 820.0, "unidades": 12, "lrv": 0.0, "urv": 1600.0, "corriente_lazo": false, "dac_a": 1.0, "dac_b": -0.001 }
+  ]
+}

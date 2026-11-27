@@ -17,7 +17,7 @@ const char* master_result_text(HartMaster::Result r) {
   return "?";
 }
 
-bool HartMaster::request(const hart::Address& a, uint8_t cmd, const uint8_t* data, uint8_t n) {
+bool HartMaster::request(const hart::Address& a, uint8_t cmd, const uint8_t* data, uint8_t n, bool once_on_silence) {
   if (busy() || listen_only_ || !hart::is_read_command(cmd) || n > sizeof data_ || (n && !data)) {
     stats_.refused++;
     return false;
@@ -30,6 +30,7 @@ bool HartMaster::request(const hart::Address& a, uint8_t cmd, const uint8_t* dat
   if (n) memcpy(data_, data, n);
   attempt_ = 0;
   echo_only_ = false;
+  once_on_silence_ = once_on_silence;
   result_ = Result::NONE;
   resp_ = hart::Frame();
   st_ = St::WAIT_BUS;
@@ -45,6 +46,13 @@ bool HartMaster::echo_test() {
   if (!request(hart::Address::broadcast(cfg_.primary), 11, tag, sizeof tag)) return false;
   echo_only_ = true;
   bad_echo_ = false;
+  return true;
+}
+
+bool HartMaster::set_primary(bool primary) {
+  if (busy()) return false;
+  cfg_.primary = primary;
+  cfg_.rt1_ms = primary ? HART_RT1_PRIMARY_MS : HART_RT1_SECONDARY_MS;
   return true;
 }
 
@@ -149,7 +157,7 @@ void HartMaster::attempt_failed_(Result why, uint32_t now) {
     case Result::DEVICE_BUSY: stats_.busy++; break;
     default: break;
   }
-  if (attempt_ > cfg_.retries) { finish_(why); return; }
+  if (attempt_ > cfg_.retries || (why == Result::NO_RESPONSE && once_on_silence_)) { finish_(why); return; }
   stats_.retries++;
   st_ = St::WAIT_BUS;
 }

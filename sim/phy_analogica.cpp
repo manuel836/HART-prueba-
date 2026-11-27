@@ -2,7 +2,6 @@
 #include "phy_analogica.h"
 #include <algorithm>
 #include <cmath>
-#include "../firmware/hart_diy/config.h"
 
 namespace sim {
 
@@ -37,8 +36,8 @@ void PhyAnalogica::configurar_rx_() {
   hart::FskRx::Config rc;
   rc.fs_in_hz = fs_medida_;
   rc.decim = HART_RX_DECIM;
-  rc.cd_on = HART_CD_ON_COUNTS;
-  rc.cd_off = HART_CD_OFF_COUNTS;
+  rc.cd_on = cd_on_;
+  rc.cd_off = cd_off_;
   rx_.configure(rc);
   rx_.set_callbacks(
       [](void* ctx, uint8_t v, uint8_t fl) {
@@ -88,6 +87,27 @@ void PhyAnalogica::abort_tx() {
   tx_.abort();
   tono_rest_ = 0;
   bus_.cortar(id_);
+}
+
+bool PhyAnalogica::set_modem(uint8_t dac_center, uint8_t dac_amplitude, uint16_t cd_on, uint16_t cd_off) {
+  centro_ = dac_center;
+  amp_ = dac_amplitude;
+  cd_on_ = cd_on;
+  cd_off_ = cd_off;
+  modem_pend_ = true;
+  aplicar_modem_();
+  return true;
+}
+
+void PhyAnalogica::aplicar_modem_() {
+  if (!modem_pend_ || tx_.busy() || tono_rest_ > 0 || rx_.carrier()) return;
+  hart::FskTx::Config t = tx_.config();
+  t.center = centro_;
+  t.amplitude = amp_;
+  tx_.configure(t);
+  code_ = centro_;
+  configurar_rx_();
+  modem_pend_ = false;
 }
 
 bool PhyAnalogica::start_tone(uint16_t hz, uint32_t ms) {
@@ -141,6 +161,7 @@ double PhyAnalogica::gauss_() {
 }
 
 void PhyAnalogica::avanzar(uint64_t hasta_us) {
+  aplicar_modem_();
   uint64_t fin = hasta_us * FS_A_INT / 1000000ull;
   const double w_hum = 2.0 * M_PI * cfg.hum_hz / FS_A;
   if (w_hum != hum_w_) {               // (re)arranca el fasor si cambió la frecuencia
@@ -157,10 +178,10 @@ void PhyAnalogica::avanzar(uint64_t hasta_us) {
     if (n_ % DAC_DIV == 0) {
       if (tx_.busy()) code_ = tx_.next();
       else if (tono_rest_ > 0) {
-        code_ = (uint8_t)std::lround(HART_DAC_CENTER + HART_DAC_AMPLITUDE * std::sin(tono_fase_));
+        code_ = (uint8_t)std::lround(centro_ + amp_ * std::sin(tono_fase_));
         tono_fase_ += tono_inc_;
         tono_rest_--;
-      } else code_ = HART_DAC_CENTER;
+      } else code_ = centro_;
     }
     // Un tono de 12 kHz y 1e-12 V (nueve órdenes debajo de una cuenta del ADC) mantiene los
     // estados de todos los filtros lejos de los números desnormalizados cuando no hay señal;
@@ -171,7 +192,8 @@ void PhyAnalogica::avanzar(uint64_t hasta_us) {
         0.000, -0.195, -0.383, -0.556, -0.707, -0.831, -0.924, -0.981, -1.000, -0.981, -0.924, -0.831, -0.707, -0.556,
         -0.383, -0.195};
     const double antidenormal = 1e-12 * DITHER[n_ & 31];
-    double vdac = ((int)code_ - HART_DAC_CENTER) * 3.3 / 255.0 + antidenormal;
+    // El DAC entra al Sallen-Key acoplado en AC: cuenta la variación alrededor de su reposo
+    double vdac = ((int)code_ - centro_) * 3.3 / 255.0 + antidenormal;
     v += tx_gan_ * sk2_.step(sk1_.step(vdac));
     if (cfg.hum_vpp > 0) v += cfg.hum_vpp / 2.0 * hum_s_;
     double c0 = hum_c_;
