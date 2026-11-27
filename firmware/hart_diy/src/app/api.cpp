@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ui_page.h"
+#include "write_service.h"
 
 namespace app {
 
@@ -124,6 +125,24 @@ void Api::handle(const HttpRequest& q, HttpResponse& r) {
     if (!only(get, "GET, POST")) return;
     j.begin_obj();
     cal_obj_(j);
+    j.end_obj();
+    finish_json_(j, r);
+  } else if (strcmp(a, "write") == 0) {
+    if (!only(get, "GET")) return;
+    j.begin_obj();
+    write_obj_(j);
+    j.end_obj();
+    finish_json_(j, r);
+  } else if (strcmp(a, "write/prepare") == 0) {
+    if (only(post, "POST")) write_prepare_(q, r);
+  } else if (strcmp(a, "write/commit") == 0) {
+    if (only(post, "POST")) write_commit_(q, r);
+  } else if (strcmp(a, "write/cancel") == 0) {
+    if (!only(post, "POST")) return;
+    WriteService* w = app_.writer();
+    if (!w || !w->cancel()) { error_(r, 409, "no hay escritura pendiente"); return; }
+    j.begin_obj();
+    write_obj_(j);
     j.end_obj();
     finish_json_(j, r);
   } else if (strcmp(a, "level") == 0) {
@@ -260,11 +279,20 @@ void Api::state_(JsonOut& j) {
       .key("nucleo").str(HART_CORE_VERSION);
   meas_(j);
   loop_obj_(j);
+  WriteService* w = app_.writer();
   j.key("escritura").begin_obj()
       .key("dip").boolean(app_.write_switch_on())
       .key("compilada").boolean(HART_ALLOW_WRITES != 0)
-      .key("disponible").boolean(false)       // S3: la placa solo lee (las escrituras llegan en S5)
-      .end_obj();
+      .key("disponible").boolean(w != nullptr && HART_ALLOW_WRITES != 0);
+  j.key("estado");
+  if (w) {
+    static const char* const ST[] = {"libre", "pendiente", "enviando", "enviando", "releyendo", "listo"};
+    j.str(ST[(int)w->state()]);
+  } else {
+    j.null();
+  }
+  j.key("seq").integer(w ? (long)w->last().seq : 0L);
+  j.end_obj();
   hart_obj_(j);
   j.key("cal").begin_obj()
       .key("activa").boolean(app_.calibrating())
@@ -371,6 +399,8 @@ void Api::device_obj_(JsonOut& j, const DeviceInfo& d) {
     j.null();
   }
   j.key("mensaje").str(d.has12 ? d.c12.message : "");
+  j.key("ensamble");
+  if (d.has16) j.integer((long)d.final_assembly); else j.null();
   j.key("rango");
   if (d.has15) {
     const hart::Cmd15& k = d.c15;
@@ -808,6 +838,142 @@ void Api::level_post_(const HttpRequest& q, HttpResponse& r) {
   if (!m->start_level(s * 1000u)) { error_(r, 409, "hay una prueba del modem en curso (autoprueba)"); return; }
   JsonOut j(buf_, cap_);
   j.begin_obj().key("ok").boolean(true).key("ms").integer((long)(s * 1000u)).end_obj();
+  finish_json_(j, r, 202);
+}
+
+// ----------------------------------------------------------- escritura (S5)
+static const char* guard_code(hart::GuardResult g) {
+  switch (g) {
+    case hart::GuardResult::OK: return "OK";
+    case hart::GuardResult::NOT_A_WRITE: return "NOT_A_WRITE";
+    case hart::GuardResult::DISABLED_AT_BUILD: return "DISABLED_AT_BUILD";
+    case hart::GuardResult::SWITCH_OFF: return "SWITCH_OFF";
+    case hart::GuardResult::NOT_IDENTIFIED: return "NOT_IDENTIFIED";
+    case hart::GuardResult::WRITE_PROTECTED: return "WRITE_PROTECTED";
+    case hart::GuardResult::NEEDS_LOOP_ACK: return "NEEDS_LOOP_ACK";
+    case hart::GuardResult::NEEDS_EXPERT: return "NEEDS_EXPERT";
+    case hart::GuardResult::SECONDARY_NO_CMD38: return "SECONDARY_NO_CMD38";
+    case hart::GuardResult::BAD_ARGUMENT: return "BAD_ARGUMENT";
+    case hart::GuardResult::NO_PENDING: return "NO_PENDING";
+    case hart::GuardResult::TOKEN_MISMATCH: return "TOKEN_MISMATCH";
+    case hart::GuardResult::EXPIRED: return "EXPIRED";
+    case hart::GuardResult::DEVICE_CHANGED: return "DEVICE_CHANGED";
+  }
+  return "?";
+}
+
+static const char* rc_class_text(hart::RcClass c) {
+  switch (c) {
+    case hart::RcClass::OK: return "ok";
+    case hart::RcClass::WARNING: return "aviso";
+    case hart::RcClass::ERROR: return "error";
+    case hart::RcClass::COMM_ERROR: return "error_com";
+    case hart::RcClass::BUSY: return "ocupado";
+  }
+  return "?";
+}
+
+static const char* risk_code(hart::WriteRisk r) {
+  switch (r) {
+    case hart::WriteRisk::INFO: return "informativo";
+    case hart::WriteRisk::CONFIG: return "configuracion";
+    case hart::WriteRisk::FORCES_OUTPUT: return "fuerza_salida";
+  }
+  return "?";
+}
+
+void Api::write_obj_(JsonOut& j) {
+  WriteService* w = app_.writer();
+  j.key("disponible").boolean(w != nullptr && HART_ALLOW_WRITES != 0);
+  j.key("dip").boolean(app_.write_switch_on());
+  j.key("modo").str(app_.loop().powered() ? "ALIMENTAR" : "LAZO");
+  if (!w) { j.key("estado").null().key("pendiente").null().key("resultado").null(); return; }
+  static const char* const ST[] = {"libre", "pendiente", "enviando", "enviando", "releyendo", "listo"};
+  j.key("estado").str(ST[(int)w->state()]);
+  j.key("pendiente");
+  if (w->state() == WriteService::State::PENDING) {
+    const WriteService::Pending& p = w->pending();
+    j.begin_obj()
+        .key("dir").integer(p.poll).key("tag").str(p.tag).key("campo").str(write_field_name(p.field))
+        .key("cmd").integer(p.req.cmd).key("comando").str(text_or(hart::write_command_name(p.req.cmd), "?"))
+        .key("riesgo").str(risk_code(hart::write_risk(p.req.cmd)))
+        .key("antes").str(p.before).key("despues").str(p.after)
+        .key("bypass").boolean(p.bypass)
+        .key("token").integer(p.token)
+        .key("vence_ms").integer((long)w->pending_left_ms())
+        .end_obj();
+  } else {
+    j.null();
+  }
+  j.key("resultado");
+  const WriteService::Result& s = w->last();
+  if (!s.valid) { j.null(); return; }
+  j.begin_obj()
+      .key("seq").integer((long)s.seq).key("dir").integer(s.poll).key("tag").str(s.tag)
+      .key("campo").str(write_field_name(s.field)).key("cmd").integer(s.cmd)
+      .key("terminada").boolean(w->state() == WriteService::State::DONE)
+      .key("enviada").boolean(s.sent).key("respondio").boolean(s.answered)
+      .key("ok").boolean(s.ok);
+  j.key("rc");
+  if (s.answered) j.integer(s.rc); else j.null();
+  j.key("clase").str(s.answered ? rc_class_text(s.cls) : "sin_respuesta")
+      .key("rc_texto").str(s.answered ? hart::write_rc_text(s.cmd, s.rc) : "")
+      .key("eco_ok").boolean(s.echo_ok).key("verificado").boolean(s.verified)
+      .key("antes").str(s.before).key("despues").str(s.after).key("releido").str(s.reread)
+      .key("texto").str(s.text)
+      .end_obj();
+}
+
+void Api::write_prepare_(const HttpRequest& q, HttpResponse& r) {
+  WriteService* w = app_.writer();
+  if (!w) { error_(r, 409, "esta placa no tiene la escritura conectada"); return; }
+  uint32_t poll = 0;
+  char campo[20] = "", valor[96] = "";
+  bool bypass = false;
+  WriteField f = WriteField::TAG;
+  if (!body_get_uint(q.body, "dir", 63, poll)) { error_(r, 400, "falta \"dir\" (direccion de sondeo 0..63)"); return; }
+  if (!body_get_text(q.body, "campo", campo, sizeof campo) || !write_field_parse(campo, f)) {
+    error_(r, 400, "\"campo\" debe ser: tag, descriptor, fecha, mensaje, tag_largo, ensamble, rango, urv_actual, "
+           "lrv_actual, unidades, amortiguamiento, funcion o cero");
+    return;
+  }
+  if (q.body && strstr(q.body, "\"valor\"") && !body_get_text(q.body, "valor", valor, sizeof valor)) {
+    error_(r, 400, "\"valor\" invalido (texto de hasta 95 caracteres)");
+    return;
+  }
+  body_get_bool(q.body, "bypass", bypass);
+  hart::GuardResult g;
+  char why[240];
+  if (!w->prepare((uint8_t)poll, f, valor, bypass, g, why, sizeof why)) {
+    JsonOut j(buf_, cap_);
+    j.begin_obj().key("error").str(why).key("codigo").str(guard_code(g)).end_obj();
+    finish_json_(j, r, g == hart::GuardResult::BAD_ARGUMENT ? 400 : 409);
+    return;
+  }
+  JsonOut j(buf_, cap_);
+  j.begin_obj();
+  write_obj_(j);
+  j.end_obj();
+  finish_json_(j, r);
+}
+
+void Api::write_commit_(const HttpRequest& q, HttpResponse& r) {
+  WriteService* w = app_.writer();
+  if (!w) { error_(r, 409, "esta placa no tiene la escritura conectada"); return; }
+  uint32_t token = 0;
+  if (!body_get_uint(q.body, "token", 65535, token)) { error_(r, 400, "falta \"token\" (el que dio /api/write/prepare)"); return; }
+  hart::GuardResult g;
+  char why[240];
+  if (!w->commit((uint16_t)token, g, why, sizeof why)) {
+    JsonOut j(buf_, cap_);
+    j.begin_obj().key("error").str(why).key("codigo").str(guard_code(g)).end_obj();
+    finish_json_(j, r, 409);
+    return;
+  }
+  JsonOut j(buf_, cap_);
+  j.begin_obj();
+  write_obj_(j);
+  j.end_obj();
   finish_json_(j, r, 202);
 }
 

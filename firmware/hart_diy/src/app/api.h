@@ -25,10 +25,17 @@
 //   POST /api/cal {"accion":"iniciar","tipo":"ma"|"v","ref1":4,"ref2":20}
 //                 {"accion":"siguiente"|"cancelar"|"borrar"}                          (S4)
 //   GET  /api/level / POST /api/level {"s":2}   nivel de la señal en mVpp           (S4)
+//   POST /api/write/prepare {"dir":0,"campo":"tag","valor":"PT-102","bypass":false}  (S5)
+//                                  candados + WriteSession::prepare(): token y antes -> después
+//                                  (409 con guard_text() tal cual si un candado no pasa)
+//   POST /api/write/commit {"token":N}  WriteSession::commit() con el contexto de AHORA (202)
+//   POST /api/write/cancel         descarta la escritura preparada
+//   GET  /api/write                estado: pendiente (antes/después, segundos que quedan) y el
+//                                  último resultado (rc, eco, releído)
 //
-// SOLO LECTURA: no hay ninguna ruta que mande una escritura HART (llegan en S5, por
-// hart::check_write() y hart::WriteSession). Las lecturas HART que lanza un GET son
-// lecturas de la lista blanca (hart::is_read_command()): no cambian nada en el equipo.
+// ESCRITURA (S5): la ÚNICA ruta es /api/write/*, que llama a WriteService (prepare -> token
+// -> commit), es decir, a hart::check_write() y hart::WriteSession. Las lecturas HART que
+// lanza un GET son de la lista blanca (hart::is_read_command()): no cambian nada en el equipo.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -89,6 +96,9 @@ private:
   void cal_post_(const HttpRequest& q, HttpResponse& r);
   void level_obj_(JsonOut& j);
   void level_post_(const HttpRequest& q, HttpResponse& r);
+  void write_obj_(JsonOut& j);
+  void write_prepare_(const HttpRequest& q, HttpResponse& r);
+  void write_commit_(const HttpRequest& q, HttpResponse& r);
 
   // Ayudas
   bool addr_arg_(const HttpRequest& q, HttpResponse& r, uint8_t& poll);

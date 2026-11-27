@@ -85,7 +85,7 @@ dt{color:var(--mut)} dd{margin:0;word-break:break-word}
 canvas{width:100%;height:170px;display:block;margin-top:8px;background:#0f1318;border-radius:10px}
 .leg{font-size:14px;color:var(--mut)}
 .leg .a{color:var(--acc);font-weight:800} .leg .b{color:var(--warn);font-weight:800}
-.acc3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.acc3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .tramas,.log{list-style:none;margin:8px 0 0;padding:0;max-height:420px;overflow:auto;
   font:13px/1.35 ui-monospace,Menlo,Consolas,monospace}
 .tramas li,.log li{padding:6px 4px;border-bottom:1px solid var(--line);white-space:pre-wrap;word-break:break-word}
@@ -101,8 +101,22 @@ input{font:inherit;font-size:18px;background:#1c232c;color:var(--txt);border:2px
   min-height:48px;padding:6px 10px;width:9.5em;max-width:100%}
 input.wide{width:100%}
 .btn.sec{min-height:52px;font-size:17px}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .msg.ok{color:var(--ok)} .msg.aviso{color:var(--warn)}
+.wr .fld input,.wr .fld select{width:11em}
+.wr .lock{font-size:15px;margin:6px 0 4px;color:var(--mut)}
+.wr .lock.no{color:var(--err);font-weight:700}
+.btn.wr-b{min-height:48px;font-size:16px;padding:6px 12px}
+.chk{display:flex;gap:10px;align-items:flex-start;margin:10px 0;font-size:16px;color:var(--warn);font-weight:700}
+.chk input{width:28px;height:28px;min-height:0;flex:none;margin-top:2px}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:9;display:flex;align-items:flex-end;justify-content:center;
+  padding:12px}
+.ov .box{background:var(--card);border:2px solid var(--warn);border-radius:16px;max-width:540px;width:100%;padding:16px;
+  margin-bottom:env(safe-area-inset-bottom)}
+.ov h2{margin:0 0 8px;font-size:21px;color:var(--warn)}
+.ov .ab{font-size:18px;margin:6px 0;word-break:break-word}
+.ov .ab b{color:var(--mut);font-weight:600}
+.ov .cd{font-size:15px;color:var(--mut);margin:6px 0 10px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -163,6 +177,37 @@ input.wide{width:100%}
   <details id="e-more" style="margin-top:6px">
     <summary>Más datos del equipo</summary>
     <dl id="e-det"></dl>
+  </details>
+  <details id="wr" class="wr" style="margin-top:6px">
+    <summary>Escribir en el equipo</summary>
+    <div id="wr-lock" class="lock"></div>
+    <label id="wr-bp-box" class="chk" hidden><input id="wr-bp" type="checkbox">
+      <span>Modo LAZO (lazo vivo): confirmo que el lazo está en MANUAL o que el bypass está autorizado</span></label>
+    <h3 style="font-size:17px;margin:12px 0 4px">Identificación</h3>
+    <div class="fld"><label for="w-tag">TAG (8)</label><input id="w-tag" maxlength="8" autocomplete="off"></div>
+    <div class="fld"><label for="w-descriptor">Descriptor (16)</label><input id="w-descriptor" maxlength="16" autocomplete="off"></div>
+    <div class="fld"><label for="w-fecha">Fecha</label><input id="w-fecha" placeholder="dd/mm/aaaa" inputmode="numeric"></div>
+    <div class="fld"><label for="w-mensaje">Mensaje (32)</label><input id="w-mensaje" maxlength="32" autocomplete="off"></div>
+    <div class="fld" id="w-tagl-row"><label for="w-tag_largo">TAG largo (32)</label><input id="w-tag_largo" maxlength="32" autocomplete="off"></div>
+    <div class="fld"><label for="w-ensamble">N.º de ensamble</label><input id="w-ensamble" inputmode="numeric"></div>
+    <div class="small">Cada campo se escribe solo; toca ESCRIBIR junto al que cambiaste.</div>
+    <div class="two" id="w-id-btns" style="margin-top:6px"></div>
+    <h3 style="font-size:17px;margin:14px 0 4px">Rango y salida (cambian lo que ve el DCS)</h3>
+    <div class="fld"><label for="w-lrv">LRV (4 mA)</label><input id="w-lrv" inputmode="decimal"></div>
+    <div class="fld"><label for="w-urv">URV (20 mA)</label><input id="w-urv" inputmode="decimal"></div>
+    <div class="fld"><label for="w-unid">Unidades</label><input id="w-unid" autocomplete="off" placeholder="kPa, bar, psi..."></div>
+    <button class="btn wr-b" type="button" data-wr="rango" style="width:100%">ESCRIBIR RANGO</button>
+    <div class="fld" style="margin-top:10px"><label for="w-amort">Amortiguamiento (s)</label><input id="w-amort" inputmode="decimal"></div>
+    <div class="fld"><label for="w-func">Función</label><select id="w-func"><option value="lineal">lineal</option><option value="raiz">raíz cuadrada</option></select></div>
+    <div class="two" style="margin-top:6px">
+      <button class="btn wr-b" type="button" data-wr="amortiguamiento">ESCRIBIR AMORT.</button>
+      <button class="btn wr-b" type="button" data-wr="funcion">ESCRIBIR FUNCIÓN</button>
+      <button class="btn wr-b" type="button" data-wr="unidades">SOLO UNIDADES</button>
+      <button class="btn wr-b" type="button" data-wr="cero">AJUSTE DE CERO</button>
+      <button class="btn wr-b" type="button" data-wr="lrv_actual">LRV = PROCESO</button>
+      <button class="btn wr-b" type="button" data-wr="urv_actual">URV = PROCESO</button>
+    </div>
+    <div id="wr-msg" class="msg"></div>
   </details>
 </section>
 
@@ -242,6 +287,19 @@ input.wide{width:100%}
   Placa casera sin certificación: no se usa en áreas clasificadas ni del lado de campo de barreras de
   seguridad intrínseca. Antes de alimentar o tocar un lazo de planta, coordina con operación.
 </footer>
+
+<div id="ov" class="ov" hidden role="dialog" aria-modal="true" aria-labelledby="ov-h">
+  <div class="box">
+    <h2 id="ov-h">¿Escribir en el equipo?</h2>
+    <div id="ov-eq" class="small"></div>
+    <div class="ab"><b>Antes:</b> <span id="ov-a"></span></div>
+    <div class="ab"><b>Después:</b> <span id="ov-d"></span></div>
+    <div id="ov-r" class="small"></div>
+    <div id="ov-cd" class="cd"></div>
+    <div class="two"><button id="ov-ok" class="btn sel alim" type="button">CONFIRMAR ESCRITURA</button>
+      <button id="ov-x" class="btn" type="button">CANCELAR</button></div>
+  </div>
+</div>
 
 <script>
 "use strict";
@@ -339,6 +397,7 @@ function renderState(st) {
   $("m-v").textContent = M.ok ? fmt(M.v, 1) : "—";
   // HART
   renderHart(H);
+  renderWriteLock();
   $("ver").textContent = `Aplicación ${st.version || "?"} · núcleo ${st.nucleo || "?"}`;
 }
 
@@ -381,6 +440,8 @@ function setSel(dir) {
 // ------------------------------------------------------------ equipo
 function renderDevice(d) {
   S.dev = d;
+  if (d.info) fillWrite(d);
+  renderWriteLock();
   $("e-tag").textContent = d.tag || "(sin TAG)";
   $("e-tagl").textContent = d.tag_largo && d.tag_largo !== d.tag ? "· " + d.tag_largo : "";
   const I = d.identidad || {}, R = d.rango, Z = d.sensor;
@@ -635,6 +696,95 @@ async function tickPv() {
   const r = await api(`/api/pv?addr=${S.sel}`);
   if (r.ok && r.j.dir === S.sel) renderPv(r.j);
 }
+// ------------------------------------------------------------ escritura (S5)
+const WR_ID = [["tag", "w-tag", "TAG"], ["descriptor", "w-descriptor", "DESCRIPTOR"], ["fecha", "w-fecha", "FECHA"],
+  ["mensaje", "w-mensaje", "MENSAJE"], ["tag_largo", "w-tag_largo", "TAG LARGO"], ["ensamble", "w-ensamble", "ENSAMBLE"]];
+$("w-id-btns").innerHTML = WR_ID.map(x => `<button class="btn wr-b" type="button" data-wr="${x[0]}">${x[2]}</button>`).join("");
+const RIESGO = { informativo: "informativo (no mueve los 4-20 mA)", configuracion: "CAMBIA LA MEDICIÓN que ve el DCS",
+  fuerza_salida: "FUERZA LA SALIDA o reinicia el equipo" };
+function fillWrite(d) {
+  if (!d || $("wr").dataset.dir === String(d.dir)) return;
+  $("wr").dataset.dir = String(d.dir);
+  const R = d.rango || {};
+  $("w-tag").value = d.tag || ""; $("w-descriptor").value = d.descriptor || ""; $("w-fecha").value = d.fecha || "";
+  $("w-mensaje").value = d.mensaje || ""; $("w-tag_largo").value = d.tag_largo || "";
+  $("w-ensamble").value = d.ensamble !== undefined && d.ensamble !== null ? d.ensamble : "";
+  $("w-lrv").value = R.lrv !== undefined ? R.lrv : ""; $("w-urv").value = R.urv !== undefined ? R.urv : "";
+  $("w-unid").value = R.unidades || ""; $("w-amort").value = R.amortiguamiento_s !== undefined ? R.amortiguamiento_s : "";
+  $("w-func").value = R.funcion && /ra/.test(R.funcion) ? "raiz" : "lineal";
+  $("w-tagl-row").hidden = (d.identidad || {}).hart < 6;
+}
+function renderWriteLock() {
+  const st = S.st || {}, W = st.escritura || {}, L = st.lazo || {}, d = S.dev;
+  const lazo = L.modo !== "ALIMENTAR";
+  $("wr-bp-box").hidden = !lazo;
+  const why = !W.disponible ? "Esta placa no tiene la escritura habilitada." :
+    !W.dip ? "DIP ESCRITURA apagado: no sale ninguna escritura (enciéndelo solo cuando vayas a escribir)." :
+    !d || !d.info ? "Leyendo los datos del equipo…" :
+    d.rango && d.rango.protegido ? "El equipo está protegido contra escritura (puente o interruptor del transmisor)." : "";
+  const k = $("wr-lock");
+  k.className = "lock" + (why ? " no" : "");
+  k.textContent = why || `Listo para escribir en ${d.tag || "el equipo"} (dir ${d.dir}). Cada escritura pide confirmación.`;
+}
+function wrValue(campo) {
+  const v = id => $(id).value.trim();
+  switch (campo) {
+    case "rango": return `${v("w-lrv").replace(",", ".")} ${v("w-urv").replace(",", ".")} ${v("w-unid")}`.trim();
+    case "unidades": return v("w-unid");
+    case "amortiguamiento": return v("w-amort").replace(",", ".");
+    case "funcion": return $("w-func").value;
+    case "cero": case "lrv_actual": case "urv_actual": return "";
+  }
+  const f = WR_ID.find(x => x[0] === campo);
+  return f ? v(f[1]) : "";
+}
+function wrMsg(cls, t) { const m = $("wr-msg"); m.className = "msg " + cls; m.textContent = t; }
+let ovTimer = null;
+function closeOv() { $("ov").hidden = true; if (ovTimer) { clearInterval(ovTimer); ovTimer = null; } }
+async function wrPrepare(campo) {
+  if (S.sel === null) return;
+  const r = await api("/api/write/prepare", { dir: S.sel, campo, valor: wrValue(campo), bypass: $("wr-bp").checked });
+  if (!r.ok) { wrMsg("error", r.j.error || "no se pudo preparar"); return; }
+  const p = r.j.pendiente;
+  if (!p) { wrMsg("error", "no quedó nada pendiente"); return; }
+  $("ov-eq").textContent = `Equipo ${p.tag} (dir ${p.dir}) · cmd ${p.cmd}: ${p.comando}`;
+  $("ov-a").textContent = p.antes; $("ov-d").textContent = p.despues;
+  $("ov-r").textContent = "Riesgo: " + (RIESGO[p.riesgo] || p.riesgo) + (p.bypass ? " · bypass confirmado" : "");
+  $("ov").hidden = false;
+  S.wrToken = p.token;
+  const t0 = Date.now(), left = p.vence_ms;
+  const tick = () => {
+    const s = Math.max(0, Math.ceil((left - (Date.now() - t0)) / 1000));
+    $("ov-cd").textContent = s > 0 ? `Vence en ${s} s` : "Venció: vuelve a empezar";
+    $("ov-ok").disabled = s <= 0;
+  };
+  tick();
+  ovTimer = setInterval(tick, 500);
+}
+$("wr").addEventListener("click", ev => {
+  const b = ev.target.closest("button[data-wr]");
+  if (b) wrPrepare(b.dataset.wr);
+});
+$("ov-x").onclick = async () => { closeOv(); await api("/api/write/cancel", {}); wrMsg("", "Cancelada: no se envió nada."); };
+$("ov-ok").onclick = async () => {
+  closeOv();
+  const r = await api("/api/write/commit", { token: S.wrToken });
+  if (!r.ok) { wrMsg("error", r.j.error || "no se envió"); return; }
+  wrMsg("", "Enviando y releyendo…");
+  const seq = r.j.resultado ? r.j.resultado.seq : 0;
+  for (let i = 0; i < 40; i++) {
+    await sleep(400);
+    const g = await api("/api/write");
+    const R = g.ok && g.j.resultado;
+    if (R && R.seq === seq && R.terminada) {
+      wrMsg(R.ok ? (R.clase === "aviso" ? "aviso" : "ok") : "error", R.texto);
+      S.devTry = 0; S.dev = null; $("wr").dataset.dir = "";    // releer los datos del equipo
+      return;
+    }
+  }
+  wrMsg("error", "No llegó el resultado: revisa 'Mensajes de la placa'.");
+};
+
 // ------------------------------------------------------------ ajustes y calibración (S4)
 const CAL_PASO = { midiendo_1: "midiendo el punto 1…", esperando: "", midiendo_2: "midiendo el punto 2…" };
 function renderCal(c) {
