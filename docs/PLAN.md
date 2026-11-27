@@ -104,6 +104,14 @@ da como mucho ~2.3, así que el cmd 3 y el cmd 2 van cada 4 s y cada 8 s.
 **Aceptación**: tras `cal ma` el error queda en ± 0.01 mA; los ajustes sobreviven a
 reiniciar `placa_virtual`; el barrido encuentra los equipos de `multidrop`.
 
+Hecho:
+- **Calibración:** tras `cal ma` (por la CLI o por la página) la placa mide 4.000 / 12.001 /
+  20.000 mA con el patrón en 4 / 12 / 20.
+- **Persistencia:** los ajustes y la calibración sobreviven a `sim reiniciar` y a otro proceso con
+  el mismo `--kv` (`make -C sim persistencia`).
+- **Barrido:** 0..63 encuentra los 5 equipos de `multidrop_63` en 37 s.
+- **Pruebas:** `tests/test_app.cpp`, `test_master.cpp`, `test_api.cpp` y `sim/pruebas/s4_ajustes.txt`.
+
 ## S5 — Escritura con candados, prueba de lazo y ajuste 4-20 mA
 
 Integración de lo que ya está probado (`hart_write`, `hart_write_guard`, `hart_trim`).

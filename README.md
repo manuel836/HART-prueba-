@@ -65,6 +65,24 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
   largo), transacciones completas maestro↔transmisor simulado, constructores y códigos de
   respuesta de escritura, candados de escritura, ajuste 4-20 mA asistido contra un DAC
   simulado con error, y enclavamientos de la alimentación de lazo.
+- ✅ Ajustes y calibración (S4): `set` y la sección "Ajustes" de la página guardan en NVS
+  (en la PC, en el archivo de `--kv`):
+  - la amplitud de TX, el centro del DAC y los umbrales de portadora;
+  - maestro primario o secundario;
+  - el WiFi de la placa (la clave nunca se muestra).
+
+  Se aplican al momento. En el canal analógico se comprueba que de verdad cambian el lazo:
+  `tx_amp` 46 → 60 lleva el tono de 425 a 552 mVpp, y un umbral alto deja de oír a un
+  transmisor débil.
+
+  La página también trae:
+  - la calibración de 2 puntos: tras calibrar, ±0.001 mA a 4, 12 y 20 mA;
+  - el nivel de la señal en mVpp;
+  - la bitácora descargable con la hora del teléfono;
+  - el barrido 0..63, que ahora tarda 37 s en vez de ~100: una dirección callada se intenta una vez.
+
+  Los ajustes sobreviven a reiniciar `placa_virtual`; `make -C sim persistencia` lo prueba
+  con dos procesos.
 - ✅ Interfaz web y API (S3): la página del teléfono (modo oscuro, letras y botones grandes,
   28 KB sin CDNs) y una API JSON portable, la misma para el ESP32 y la placa virtual. Desde
   la página se cambia de modo con el enclavamiento visible, se escanea, se ve la PV en vivo
@@ -109,7 +127,7 @@ pieza. Después se arma el hardware ([`docs/guia_fisica.md`](docs/guia_fisica.md
 | S1. Interfaces de hardware y placa virtual: medición, relevador, enclavamientos | ✅ |
 | S2. Canal HART virtual (modo bytes y analógico) y maestro HART | ✅ |
 | S3. Interfaz web y API | ✅ |
-| S4. Ajustes y calibración | ⏳ |
+| S4. Ajustes y calibración | ✅ |
 | S5. Escritura, prueba de lazo y ajuste 4-20 mA | ⏳ |
 | S6. Drivers del ESP32 (compilados) | ⏳ |
 | S7. Demo en el navegador (opcional) | ⏳ |

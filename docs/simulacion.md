@@ -158,6 +158,20 @@ Hecho en S3 (detalle en `sim/LEEME.md`):
 - `sim api` y `sim navegador` prueban la API en tiempo virtual (`pruebas/s3_api.txt`);
   `prueba_web.py` la prueba por HTTP en tiempo real (`make -C sim web-test`).
 
+Hecho en S4:
+
+- **Ajustes.** `Settings` vive en `KvStore` (NVS / el archivo de `--kv`) y se aplica al
+  momento:
+  - `tx_amp`, `dac_centro`, `cd_on` y `cd_off` van a la PHY con `HartPhy::set_modem()`; en
+    la placa virtual se aplican cuando el lazo está en reposo, porque `FskRx::configure`
+    reinicia el demodulador;
+  - `maestro` va a `HartMaster::set_primary()`.
+
+  `pruebas/s4_ajustes.txt` comprueba que de verdad cambian el canal analógico, y
+  `make -C sim persistencia` que sobreviven a cerrar y volver a abrir `placa_virtual`.
+- **Barrido.** `HartMaster::request(..., once_on_silence)`: en un barrido, una dirección
+  callada se intenta una vez. 0..63 pasa de ~100 s a ~37 s (`multidrop_63`).
+
 ### 3.7 Demo en el navegador (WebAssembly + GitHub Pages)
 
 La aplicación y la placa virtual se compilan con Emscripten a WebAssembly; en modo demo

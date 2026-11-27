@@ -17,19 +17,24 @@ Group). Úsala con criterio de instrumentista:
    banco. Con JP2 puesto, LAZO+ queda unido a la tierra de la placa a través de 250 Ω:
    en un lazo vivo eso es una carga extra (y un corto si la placa está aterrizada por
    una laptop con cargador).
-5. **Empieza escuchando**: el modo `sniff` no transmite nada. Úsalo primero para ver
+5. **Cambia la clave del WiFi de la placa** (de fábrica: `hartdiy1234`) con
+   `set wifi_clave <clave>` o en la página (Ajustes) antes de llevarla a planta: quien se
+   conecte a ese WiFi ve los equipos y puede pedir el modo ALIMENTAR (las escrituras
+   además piden el DIP ESCRITURA y confirmación). La clave nunca se muestra, ni por la CLI
+   ni por la web.
+6. **Empieza escuchando**: el modo `sniff` no transmite nada. Úsalo primero para ver
    si el DCS ya hace HART en ese lazo.
-6. **Escritura con candado físico**: deja el DIP **ESCRITURA en OFF** salvo cuando de
+7. **Escritura con candado físico**: deja el DIP **ESCRITURA en OFF** salvo cuando de
    verdad vayas a escribir. Rango, unidades, amortiguamiento y cero cambian la medición
    que ve el proceso; corriente fija y ajuste 4-20 mA (40, 45, 46) mueven la salida
    directamente. En un lazo vivo, pon el lazo en manual o sigue el bypass de tu planta
    antes de confirmar. Después de escribir, el firmware relee y muestra antes/después.
-7. **Corriente fija**: nunca dejes un transmisor en corriente fija. El firmware sale
+8. **Corriente fija**: nunca dejes un transmisor en corriente fija. El firmware sale
    solo a los 5 minutos sin uso, pero verifica siempre al terminar (bit "corriente de
    lazo FIJA" en el estado).
-8. **Alimentación flotante**: alimenta el ESP32 con un power bank. Si usas una laptop
+9. **Alimentación flotante**: alimenta el ESP32 con un power bank. Si usas una laptop
    por USB, que esté desconectada de su cargador. Así no hay caminos a tierra.
-9. **Límites eléctricos**: máximo 30 V DC en FUENTE EXT y 36 V DC entre LAZO+ y LAZO−
+10. **Límites eléctricos**: máximo 30 V DC en FUENTE EXT y 36 V DC entre LAZO+ y LAZO−
    en modo LAZO. No la conectes a circuitos de CA.
-10. Si el lazo pertenece a una función de seguridad (SIS, enclavamientos, paros),
+11. Si el lazo pertenece a una función de seguridad (SIS, enclavamientos, paros),
     no te conectes sin seguir el procedimiento de bypass de tu planta.
