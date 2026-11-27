@@ -122,7 +122,7 @@ captura (un mensaje del firmware que se coló entre las muestras): solo leen cue
 | `sim tiempo paso <ms>` | avanza el reloj virtual (guiones) |
 | `sim tiempo x1\|x10\|x<n>` | velocidad del reloj en modo interactivo |
 | `sim espera [max_ms]` | avanza el reloj hasta que termina la operación HART en curso |
-| `sim equipos` | equipos HART del escenario: dirección, TAG, PV, salida en mA, fallas, contadores |
+| `sim equipos` | equipos HART del escenario: dirección, TAG, PV, salida en mA, fallas, contadores (`escrituras N`: las escrituras que le **llegaron** al equipo) |
 | `sim pv <equipo> <valor>` | PV de un equipo (su corriente la sigue; libera la salida forzada) |
 | `sim hart <equipo> sin_respuesta\|burst\|protegido\|bloqueo on\|off` | fallas y modos del equipo |
 | `sim hart <equipo> checksum\|ocupado <n>` | las siguientes n respuestas con checksum malo / código 32 |
@@ -181,6 +181,10 @@ con `--check`).
 | `GET /api/cal` / `POST /api/cal {"accion":…}` | (S4) calibración de 2 puntos: `iniciar` (con `tipo`, `ref1`, `ref2`), `siguiente`, `cancelar`, `borrar` |
 | `GET /api/level` / `POST /api/level {"s":2}` | (S4) nivel de la señal: % con portadora, pico y piso en mVpp, umbrales |
 | `GET /api/log?fmt=txt` | (S4) la bitácora (128 líneas) como archivo de texto; en JSON va en páginas de 40 (`"mas"`) |
+| `POST /api/write/prepare {"dir":0,"campo":"tag","valor":"PT-102","bypass":false}` | (S5) pasa los candados y prepara: devuelve antes → después, riesgo, `token` y `vence_ms`. 409 con `{"error","codigo"}` si un candado no pasa (el texto es `guard_text()` tal cual); 400 si el dato no sirve |
+| `POST /api/write/commit {"token":N}` | (S5) vuelve a pasar los candados con lo de **ese** momento y la envía (202); el resultado llega en `GET /api/write` |
+| `POST /api/write/cancel` | (S5) descarta la escritura preparada |
+| `GET /api/write` | (S5) estado (`libre`, `pendiente`, `enviando`, `releyendo`, `listo`), lo pendiente con los segundos que le quedan y el último resultado: código, clase, eco, antes, releído |
 
 **Lectura en vivo.** Mientras la página la pida (cada 300 ms; se detiene sola 3 s después
 de la última petición), la placa lee sin parar al equipo elegido. Usa el cmd 1, que tiene
@@ -189,9 +193,51 @@ cada 4 s y el cmd 2 (% del rango) cada 8 s. Así la PV se refresca unas 2.1 vece
 segundo; es lo más que da HART a 1200 bps sin dejar de leer la corriente. Cualquier
 operación (escanear, `info`, la CLI) la interrumpe sin cortar la trama que está en el aire.
 
-**Solo lectura.** Ninguna ruta manda escrituras: las peticiones HART que lanza la API son
-de la lista blanca `hart::is_read_command()` (`tests/test_api.cpp` lo verifica trama por
-trama). Las escrituras llegan en S5, por `hart::check_write()` y `hart::WriteSession`.
+**Escrituras.** La única ruta que escribe es `/api/write/*`, y por dentro es la misma que la
+CLI (`WriteService`, ver abajo). Todo lo demás que lanza la API son lecturas de la lista blanca
+`hart::is_read_command()` (`tests/test_api.cpp` lo verifica trama por trama).
+
+## Escritura con candados (S5a)
+
+Toda escritura pasa por `app::WriteService` (`firmware/hart_diy/src/app/write_service.*`), que
+usa `hart::check_write()` y `hart::WriteSession` del núcleo. No hay otro camino: el maestro
+solo manda una escritura si `WriteService` lo reservó (`HartMaster::request_write_()` es
+privada), y `HartMaster::request()` rechaza todo lo que no sea una lectura conocida.
+
+```
+> sim dip escritura on
+> scan
+> info                                   (cmd 0 + cmd 15: sin esto no se prepara nada)
+> wr 0 rango 0 600 kPa
+[escritura] preparada para dir 0 'PT-101' (ID 123456): cmd 35 (Escribir rango de la PV (LRV/URV)):
+rango 0 .. 1000 kPa -> rango 0 .. 600 kPa. Riesgo: cambia la medicion que ve el DCS. Confirma con
+'confirmar 44036' antes de 30 s (o 'cancelar')
+> confirmar 44036
+[escritura] dir 0 'PT-101' cmd 35: OK (eco correcto). Antes: rango 0 .. 1000 kPa. Releido: rango 0 .. 600 kPa (coincide)
+```
+
+| Comando | Qué hace |
+|---|---|
+| `wr <dir> <campo> <valor...> [bypass]` | prepara: candados, petición armada por el núcleo, antes → después y el código de confirmación |
+| `confirmar <código>` | la envía si los candados siguen pasando **ahora**, es el mismo equipo y no pasaron 30 s |
+| `cancelar` | descarta la escritura preparada |
+
+Campos: `tag` (cmd 18), `descriptor` (18), `fecha` dd/mm/aaaa (18), `mensaje` (17), `tag_largo`
+(22, HART 6+), `ensamble` (19), `rango <LRV> <URV> [unidades]` (35), `unidades` (44),
+`amortiguamiento <s>` (34), `funcion lineal|raiz` (47), `cero` (43), `lrv_actual` (37),
+`urv_actual` (36). El texto se pasa a mayúsculas y sin acentos (Packed ASCII).
+
+Candados (todos, en `prepare` y otra vez en `confirmar`): `HART_ALLOW_WRITES = 1`, DIP
+ESCRITURA en ON, equipo identificado en esta sesión (cmd 0 + 15) y no protegido, código de
+confirmación del mismo equipo y < 30 s, y en modo **LAZO** (lazo vivo) los campos que cambian
+la medición o la corriente piden `bypass` al final (en la página, la casilla "lazo en manual /
+bypass autorizado"). Si un candado no pasa, el mensaje es `guard_text()` tal cual. Después de
+escribir siempre se relee (cmd 13/12/20/16/15) y se muestra antes / después / releído; el
+código del equipo se interpreta con `classify_rc()` (OK, AVISO 8/14, ERROR, OCUPADO) y el eco
+con `echo_matches()`. Todo queda en la bitácora con `[escritura]`.
+
+Llegan en S5b: prueba de lazo, ajuste 4-20 mA, corriente fija con `FixedCurrentWatchdog` y
+modo experto (cmd 6, 42 y los que el firmware no sabe armar).
 
 ## Escenarios
 
@@ -241,6 +287,8 @@ Canal analógico (`analogico`; si existe la sección, el escenario usa la PHY an
 ? regex                   alguna línea de esa salida debe coincidir
 ! regex                   ninguna línea debe coincidir
 ?num regex min max        el primer grupo de la regex debe quedar en [min, max]
+?set nombre regex         como ?, y guarda el primer grupo; ${nombre} se reemplaza en las
+                          siguientes líneas '>' (p. ej. ?set t confirmar ([0-9]+) y > confirmar ${t})
 ```
 
 Lo que pasa durante `sim tiempo paso <ms>` (eventos `[lazo]`, `[cal]`, `[placa]`) es la

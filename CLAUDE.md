@@ -136,7 +136,8 @@ firmware/hart_diy/         sketch de Arduino (abrir hart_diy.ino en Arduino IDE)
   config.h                 pines y constantes (fuente única)
   hart_diy.ino             hoy: prueba de humo del núcleo; en S6 arma la misma App que sim/
   src/hal/                 (S1) interfaces de hardware: HartPhy, MeasIO, BoardIO, Clock, KvStore, Console
-  src/app/                 (S1–S5) aplicación portable: HartMaster, Cli, Api, página web, Settings, App
+  src/app/                 (S1–S5) aplicación portable: HartMaster, Cli, Api, página web, Settings, App,
+                           WriteService (S5: el único camino de escritura; usa check_write + WriteSession)
   src/hart/                NÚCLEO PORTABLE Y VERIFICADO (no depende de Arduino)
     hart_fsk_tx.* / hart_fsk_rx.*   módem FSK (TX entero apto para ISR / RX correladores)
     hart_link.*            tramas: armado, parser, direcciones

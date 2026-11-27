@@ -6,6 +6,8 @@
 //   node tools/capturas_web.js http://127.0.0.1:18081 docs/img lazo
 //   cd sim && ./placa_virtual --escenario banco_analogico --web 18082 &
 //   node tools/capturas_web.js http://127.0.0.1:18082 docs/img ajustes
+//   cd sim && (echo "sim dip escritura on"; sleep 300) | ./placa_virtual --escenario banco_hart7 --web 18083 &
+//   node tools/capturas_web.js http://127.0.0.1:18083 docs/img escritura
 //
 // Requiere Playwright (npm i playwright; o el que ya traiga el entorno). No corre en el CI:
 // las capturas se guardan en docs/img/ y se muestran en el PR.
@@ -22,7 +24,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const page = await ctx.newPage();
   const errores = [];
   page.on("pageerror", e => errores.push(String(e)));
-  page.on("console", m => { if (m.type() === "error") errores.push(m.text()); });
+  // los 4xx que la prueba provoca a propósito (409 al alimentar un lazo vivo, 400 de un ajuste
+  // fuera de rango) el navegador los anota como "Failed to load resource": no son errores de la página
+  page.on("console", m => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errores.push(m.text()); });
   page.on("dialog", d => d.accept());           // confirma "¿Alimentar el lazo...?"
   await page.goto(base);
   await sleep(1500);
@@ -73,6 +77,34 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await page.evaluate(() => document.getElementById("s-cd_off").scrollIntoView({ block: "start" }));
     await page.screenshot({ path: `${dir}/s4_2_ajustes.png` });
     await page.fill("#s-tx_amp", "46");
+  } else if (modo === "escritura") {
+    // banco_hart7 con el DIP ESCRITURA en ON (S5a): candados, confirmación con antes ->
+    // después y cuenta regresiva, y el resultado releído
+    await page.click("#b-alim");
+    await sleep(1500);
+    await page.click("#b-scan");
+    await page.waitForSelector("#lista button", { timeout: 20000 });
+    await sleep(6000);
+    await page.evaluate(() => { document.getElementById("wr").open = true; });
+    await sleep(1000);
+    out.candado = await page.textContent("#wr-lock");
+    await page.evaluate(() => { document.getElementById("wr").scrollIntoView(); window.scrollBy(0, -70); });
+    await page.screenshot({ path: `${dir}/s5_1_escritura.png` });
+    await page.fill("#w-lrv", "0");
+    await page.fill("#w-urv", "600");
+    await page.click('button[data-wr="rango"]');
+    await page.waitForSelector("#ov:not([hidden])", { timeout: 5000 });
+    await sleep(1200);
+    out.antes = await page.textContent("#ov-a");
+    out.despues = await page.textContent("#ov-d");
+    await page.screenshot({ path: `${dir}/s5_2_confirmar.png` });
+    await page.click("#ov-ok");
+    await page.waitForFunction(() => /coincide|NO se escribio|AVISO/.test(document.getElementById("wr-msg").textContent),
+                               null, { timeout: 20000 });
+    out.resultado = await page.textContent("#wr-msg");
+    await page.evaluate(() => document.getElementById("wr-msg").scrollIntoView({ block: "center" }));
+    await sleep(500);
+    await page.screenshot({ path: `${dir}/s5_3_resultado.png` });
   } else {
     // lazo_vivo: ALIMENTAR se niega (enclavamiento) y la escucha muestra al DCS
     await page.click("#b-alim");
@@ -87,6 +119,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await page.screenshot({ path: `${dir}/s3_4_escucha.png` });
     await page.click("#b-sn-on");
   }
+  // en un teléfono nada debe salirse por la derecha (el navegador achica la página y los
+  // diálogos fijos quedan cortados)
+  out.desborde_px = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (out.desborde_px > 0) errores.push(`la pagina se sale ${out.desborde_px} px por la derecha`);
   console.log(JSON.stringify(out));
+  if (errores.length) process.exitCode = 1;
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });
