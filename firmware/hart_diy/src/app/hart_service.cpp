@@ -9,7 +9,7 @@
 
 namespace app {
 
-static const uint8_t INFO_CMDS[] = {13, 20, 15, 12, 14};
+static const uint8_t INFO_CMDS[] = {13, 20, 15, 12, 14, 16};
 static const uint8_t PV_CMDS[] = {3, 2};
 static const int N_INFO = sizeof INFO_CMDS / sizeof INFO_CMDS[0];
 static const int N_PV = sizeof PV_CMDS / sizeof PV_CMDS[0];
@@ -52,7 +52,18 @@ void HartService::register_commands(Cli& cli) {
 }
 
 // ------------------------------------------------------------ operaciones
+bool HartService::yield_for_write() {
+  if (op_ == Op::LIVE) end_live_();
+  return op_ == Op::NONE;
+}
+
+bool HartService::store_response(uint8_t poll, uint8_t cmd, const hart::Frame& f) {
+  DeviceInfo* d = cache_.get(poll);
+  return d && store_(*d, cmd, f);
+}
+
 bool HartService::can_start_() {
+  if (m_.reserved()) { con_.write("[hart] hay una escritura en curso: espera a que termine\n"); return false; }
   if (op_ == Op::LIVE) end_live_();        // la lectura en vivo de la web cede el paso
   if (op_ != Op::NONE) { con_.write("[hart] hay una operacion en curso (stop para cancelarla)\n"); return false; }
   if (m_.listen_only()) { con_.write("[hart] modo escucha activo: la placa no transmite (sniff off para salir)\n"); return false; }
@@ -99,7 +110,7 @@ float HartService::LiveStats::rate_hz() const {
 
 // --------------------------------------------------------- lectura en vivo
 bool HartService::start_live(uint8_t poll) {
-  if (m_.listen_only() || !cache_.get(poll)) return false;
+  if (m_.listen_only() || m_.reserved() || !cache_.get(poll)) return false;
   if (op_ == Op::LIVE && poll_ == poll) {  // la página sigue mirando: se renueva el permiso
     live_until_ = now_ + HART_LIVE_LEASE_MS;
     note_activity_();
@@ -436,7 +447,7 @@ void HartService::on_result_(uint32_t now) {
   }
 
   bool ok = d && store_(*d, cur_cmd_, f);
-  if (!ok && !(op_ == Op::INFO && cur_cmd_ == 20 && rc == 64)) {
+  if (!ok && !(op_ == Op::INFO && (cur_cmd_ == 20 || cur_cmd_ == 16) && rc == 64)) {
     con_.printf("[hart] dir %u cmd %u: rc %u (%s)\n", poll_, cur_cmd_, rc, hart::response_code_text(rc));
   }
   if (op_ == Op::STATUS && ok) {
@@ -487,6 +498,10 @@ bool HartService::store_(DeviceInfo& d, uint8_t cmd, const hart::Frame& f) {
     case 14: return d.has14 = hart::decode_cmd14(p, n, d.c14);
     case 15: return d.has15 = hart::decode_cmd15(p, n, d.c15);
     case 20: return d.has20 = hart::decode_cmd20(p, n, d.c20);
+    case 16:                               // número de ensamble final: 3 bytes
+      if (f.response_code() != 0 || n < 3) return false;
+      d.final_assembly = hart::be_u24(p);
+      return d.has16 = true;
     case 48:
       if (f.response_code() != 0) return false;
       d.st48_len = n > sizeof d.st48 ? (uint8_t)sizeof d.st48 : n;
@@ -520,7 +535,11 @@ void HartService::report_info_(const DeviceInfo& d) {
               (unsigned long)c.device_id, c.device_revision, c.software_revision, c.hardware_revision);
   if (d.has13) {
     con_.printf("  TAG: '%s'", d.c13.tag);
-    if (d.has20) con_.printf("  TAG largo: '%s'", d.c20.long_tag);
+    if (d.has20) {
+      char u[70];
+      latin1_to_utf8(d.c20.long_tag, u, sizeof u);
+      con_.printf("  TAG largo: '%s'", u);
+    }
     con_.printf("\n  descriptor: '%s'  fecha: %02u/%02u/%u\n", d.c13.descriptor, d.c13.day, d.c13.month, d.c13.year);
   }
   if (d.has12 && d.c12.message[0]) con_.printf("  mensaje: '%s'\n", d.c12.message);
@@ -536,6 +555,7 @@ void HartService::report_info_(const DeviceInfo& d) {
     con_.printf("  sensor: serie %lu  limites %.4g .. %.4g %s  span minimo %.4g\n", (unsigned long)d.c14.sensor_serial,
                 d.c14.lower_limit, d.c14.upper_limit, text_or(hart::unit_text(d.c14.units), "?"), d.c14.min_span);
   }
+  if (d.has16) con_.printf("  numero de ensamble final: %lu\n", (unsigned long)d.final_assembly);
   con_.printf("  preambulos que pide: %u", c.min_preambles_m2s);
   if (c.has_h6) con_.printf("  contador de cambios de configuracion: %u", c.config_change_counter);
   con_.write("\n");

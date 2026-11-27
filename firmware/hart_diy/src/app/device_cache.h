@@ -12,7 +12,8 @@ struct DeviceInfo {
   hart::Address long_addr;
   hart::Cmd0  c0;
   bool has12 = false, has13 = false, has14 = false, has15 = false, has20 = false, has3 = false, has2 = false;
-  bool has1 = false;
+  bool has1 = false, has16 = false;
+  uint32_t final_assembly = 0;             // cmd 16 (24 bits)
   bool info_done = false;                  // ya se leyó todo lo de 'info' (para exportar)
   hart::Cmd1  c1;
   hart::Cmd12 c12;
@@ -40,6 +41,10 @@ struct DeviceInfo {
     return true;
   }
 };
+
+// El TAG largo (cmd 20/22) viene en ISO Latin-1: para mostrarlo en la consola o en la web
+// se pasa a UTF-8 (á = E1 -> C3 A1). out necesita hasta 2 bytes por carácter + 1.
+void latin1_to_utf8(const char* in, char* out, size_t n);
 
 class DeviceCache {
 public:

@@ -44,6 +44,13 @@ public:
   bool busy() const { return op_ != Op::NONE; }
   bool sniffing() const { return m_.listen_only(); }
   uint8_t current_poll() const { return poll_; }   // la dirección de la operación en curso
+  // Sin operación y sin una trama de la lectura en vivo en el aire (S5: antes de escribir)
+  bool idle() const { return op_ == Op::NONE && !stale_; }
+  // S5: una escritura confirmada pide el maestro. La lectura en vivo cede (sin cortar la
+  // trama en el aire); otra operación no: false.
+  bool yield_for_write();
+  // S5: guarda en la caché una respuesta que leyó otro (la relectura después de escribir)
+  bool store_response(uint8_t poll, uint8_t cmd, const hart::Frame& f);
   const DeviceCache& cache() const { return cache_; }
   const HartMaster& master() const { return m_; }
   const char* op_name() const;             // "scan", "info", "pv", ..., "live"; "" si no hay

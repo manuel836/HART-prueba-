@@ -69,7 +69,7 @@
 #define HART_LIVE_LEASE_MS    3000
 #define HART_LIVE_CMD3_MS     4000
 #define HART_LIVE_CMD2_MS     8000
-#define HART_DIY_APP_VERSION  "0.4.0 (S4)"   // la aplicación (src/app): fase del plan
+#define HART_DIY_APP_VERSION  "0.5.0 (S5a)"   // la aplicación (src/app): fase del plan
 
 // ---------------------------------------------------------------- WiFi (S6)
 // Punto de acceso de la placa. Son los valores de FÁBRICA: cámbialos con

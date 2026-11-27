@@ -18,7 +18,24 @@ const char* master_result_text(HartMaster::Result r) {
 }
 
 bool HartMaster::request(const hart::Address& a, uint8_t cmd, const uint8_t* data, uint8_t n, bool once_on_silence) {
-  if (busy() || listen_only_ || !hart::is_read_command(cmd) || n > sizeof data_ || (n && !data)) {
+  if (reserved_ || !hart::is_read_command(cmd)) { stats_.refused++; return false; }
+  return start_(a, cmd, data, n, once_on_silence);
+}
+
+bool HartMaster::request_write_(const hart::Address& a, const hart::WriteRequest& q) {
+  if (!reserved_ || !hart::is_write_command(q.cmd)) { stats_.refused++; return false; }
+  if (!start_(a, q.cmd, q.data, q.len, false)) return false;
+  stats_.writes++;
+  return true;
+}
+
+bool HartMaster::request_reserved_read_(const hart::Address& a, uint8_t cmd) {
+  if (!reserved_ || !hart::is_read_command(cmd)) { stats_.refused++; return false; }
+  return start_(a, cmd, nullptr, 0, false);
+}
+
+bool HartMaster::start_(const hart::Address& a, uint8_t cmd, const uint8_t* data, uint8_t n, bool once_on_silence) {
+  if (busy() || listen_only_ || n > sizeof data_ || (n && !data)) {
     stats_.refused++;
     return false;
   }

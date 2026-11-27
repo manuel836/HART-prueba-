@@ -3,6 +3,22 @@
 
 namespace app {
 
+void latin1_to_utf8(const char* in, char* out, size_t n) {
+  if (!n) return;
+  size_t k = 0;
+  for (const unsigned char* p = (const unsigned char*)in; *p; p++) {
+    if (*p < 0x80) {
+      if (k + 1 >= n) break;
+      out[k++] = (char)*p;
+    } else {
+      if (k + 2 >= n) break;
+      out[k++] = (char)(0xC0 | (*p >> 6));
+      out[k++] = (char)(0x80 | (*p & 0x3F));
+    }
+  }
+  out[k] = '\0';
+}
+
 DeviceInfo* DeviceCache::get(uint8_t poll) {
   for (DeviceInfo& d : dev_) if (d.present && d.poll == poll) return &d;
   return nullptr;
