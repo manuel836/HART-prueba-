@@ -190,6 +190,23 @@ Hecho en S5b:
 **Aceptación**: el CI compila; reporte de flash y RAM de `arduino-cli` dentro de
 límites; revisión punto por punto contra CLAUDE.md §2 y §6.
 
+Hecho (detalle en `docs/firmware_esp32.md`):
+- **Compila** con el core 3.3.13: 1 198 749 B de programa (91 %) y 52 808 B de variables
+  globales (16 %). La App y la API van al heap al arrancar: estáticas no cabían en la DRAM.
+- **Revisión punto por punto** contra §2 y §6 en `docs/firmware_esp32.md` §4. Encontró y
+  corrigió tres cosas:
+  - `App::cli()` chocaba con la macro `cli()` de Arduino-ESP32; ahora el stub de la PC tiene
+    las macros con la misma forma y `app_macro_check` lo detecta;
+  - la `.bss` no cabía en la DRAM;
+  - escribir NVS en medio de una trama la cortaría: ahora espera a que termine.
+- **Lo portable, con prueba en PC:** `tests/test_drivers.cpp` (28 verificaciones):
+  - bloques TYPE1;
+  - la tasa medida;
+  - una trama de punta a punta con el reloj del ADC 1.5 % rápido;
+  - los registros del ADS1115 (0x8583 del datasheet).
+- **Al arrancar,** la autoprueba del núcleo corre en el propio ESP32 (la misma que
+  `sketch_check`). El comando `esp` da el estado para H1.
+
 ## S7 — Demo en el navegador (opcional, recomendada)
 
 Compilar `App` + placa virtual a WebAssembly (Emscripten) y publicarla con GitHub Pages
@@ -210,7 +227,9 @@ Mientras llegan las piezas se sigue en la Ruta A.
 Conectar el DevKit por USB a la PC, subir `firmware/hart_diy` y verificar en el monitor
 serie: la trama de prueba se decodifica en el ESP32 y el DSP tarda < 10 µs por muestra
 (presupuesto: 26 µs). Prueba también la web del ESP32 en el teléfono sin la placa (la
-medición marcará "sin ADS1115" y no dejará alimentar: correcto).
+medición marcará "sin ADS1115" y no dejará alimentar: correcto). Con un cable de GPIO25 a
+GPIO34 se prueba el módem completo en el chip: `tone` + `cap` y `selftest 100`
+(lista completa en `docs/firmware_esp32.md` §5).
 
 ## H2 — Fabricar y armar la placa
 

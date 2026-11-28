@@ -218,7 +218,9 @@ GitHub Actions publica la demo en GitHub Pages: cualquiera la abre desde el tel�
 
 - **Unitarias** (`tests/`): 150 del núcleo, `app_tests`, `master_tests` (`HartMaster`,
   `HartService`, pruebas del módem) y `api_tests` (`Api`, `JsonOut`, bitácoras, `Settings`,
-  escritura con candados). Se agregan para las partes portables de los drivers.
+  escritura con candados) y `drv_tests` (S6: lo portable de los drivers del ESP32, bloques
+  TYPE1, tasa real y ADS1115). Los drivers mismos (`src/esp32/`) solo los compila
+  arduino-cli: `docs/firmware_esp32.md`.
 - **Guiones de escenario** (`sim/pruebas/*.txt`): comandos y la salida esperada
   (expresiones regulares), en tiempo acelerado. Cada prueba de aceptación de hardware de
   `docs/PLAN.md` tiene su gemela en simulación, así en la Ruta B solo queda verificar lo

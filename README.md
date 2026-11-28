@@ -74,6 +74,13 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
     protegido, con un código vencido o de otro equipo, ni en un lazo vivo sin confirmar
     "lazo en manual / bypass". En la simulación lo comprueba el propio transmisor, que
     cuenta las escrituras que le llegan.
+- ✅ Drivers del ESP32 (S6, compilados): el sketch arma la **misma** aplicación que la placa
+  virtual. Se compila en el CI: 91 % de la flash y 16 % de la RAM estática. Detalle, revisión
+  contra las reglas y qué comprobar en H1 en `docs/firmware_esp32.md`.
+  - **Recepción:** el ADC continuo de IDF en el core 1, con la tasa real medida al arrancar.
+  - **Transmisión:** el TX por GPTimer + ISR en IRAM al DAC.
+  - **Resto:** el ADS1115 por I2C, NVS, el WiFi con la página y el ajuste 4-20 mA en una tarea
+    de FreeRTOS.
 - ✅ Salida 4-20 mA y modo experto (S5b):
   - **Corriente fija** (`wr 0 corriente 12`): una barra roja en la página para salir. La placa
     sale sola al cerrar u ocultar la página, al perder la conexión o tras 5 min sin uso.
@@ -146,7 +153,7 @@ pieza. Después se arma el hardware ([`docs/guia_fisica.md`](docs/guia_fisica.md
 | S3. Interfaz web y API | ✅ |
 | S4. Ajustes y calibración | ✅ |
 | S5. Escritura, prueba de lazo y ajuste 4-20 mA | ✅ |
-| S6. Drivers del ESP32 (compilados) | ⏳ |
+| S6. Drivers del ESP32 (compilados) | ✅ |
 | S7. Demo en el navegador (opcional) | ⏳ |
 
 | Ruta B: hardware | Estado |
