@@ -106,13 +106,17 @@ async function probar(nombre) {
   }
   check(dip, "la placa ve el DIP en ON (después del antirrebote)");
   await page.evaluate(() => { document.getElementById("wr").open = true; });
+  // la página llena el formulario una vez, con los datos del equipo: hasta entonces dice
+  // "Leyendo los datos del equipo…"; como una persona, se escribe cuando dice "Listo"
+  await page.waitForFunction(() => /Listo para escribir/.test(document.getElementById("wr-lock").textContent), null,
+    { timeout: 20000 });
   await page.fill("#w-tag", "PT-777");
   const noTag = await escribir('button[data-wr="tag"]', "wr-msg");
   check(!noTag, `TAG preparado (WriteSession) ${noTag}`);
   await page.waitForFunction(() => /coincide|NO se escribio/.test(document.getElementById("wr-msg").textContent), null,
     { timeout: 20000 });
   const msg = (await page.textContent("#wr-msg")).trim();
-  check(/coincide/.test(msg), `TAG escrito y releído: ${msg.slice(0, 90)}`);
+  check(/Releido: TAG 'PT-777' \(coincide\)/.test(msg), `TAG escrito y releído: ${msg.slice(0, 90)}`);
 
   // exportar CSV: la página hace clic en <a href="/api/export?fmt=csv" download>
   const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }), page.click("#b-csv")]);
