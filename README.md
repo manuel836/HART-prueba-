@@ -28,6 +28,10 @@ La misma placa, sin resistencias externas:
 
 Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
 
+**Pruébalo en el teléfono, sin armar nada:** [demo en el navegador](https://manuel836.github.io/HART-prueba-/)
+(la misma página que sirve el ESP32, con la placa y transmisores HART simulados; arriba eliges
+el escenario: banco, lazo vivo, multidrop, 4 hilos…). Todo corre en tu navegador.
+
 ![Montaje de la placa (vista del lado de componentes)](hardware/pcb_montaje.png)
 
 ## Qué hay en este repositorio
@@ -154,7 +158,7 @@ pieza. Después se arma el hardware ([`docs/guia_fisica.md`](docs/guia_fisica.md
 | S4. Ajustes y calibración | ✅ |
 | S5. Escritura, prueba de lazo y ajuste 4-20 mA | ✅ |
 | S6. Drivers del ESP32 (compilados) | ✅ |
-| S7. Demo en el navegador (opcional) | ⏳ |
+| S7. [Demo en el navegador](https://manuel836.github.io/HART-prueba-/) (WebAssembly, GitHub Pages) | ✅ |
 
 | Ruta B: hardware | Estado |
 |---|---|

@@ -2,6 +2,8 @@
 #  1) pruebas del núcleo HART y de la aplicación en PC + el sketch compilado contra las
 #     macros de Arduino + guiones de la placa virtual (sim/) + la API web por HTTP (S3)
 #  2) compilación real del sketch para ESP32 con arduino-cli
+#  3) (S7) la demo en el navegador: la placa virtual en WebAssembly (Emscripten) con la misma
+#     página, probada con Node; se publica en GitHub Pages solo desde main y si el repo es público
 name: CI
 
 on:
@@ -52,3 +54,67 @@ jobs:
           arduino-cli core install "$ESP32_CORE" --additional-urls "$ESP32_URL"
       - name: Compila firmware/hart_diy
         run: arduino-cli compile --fqbn esp32:esp32:esp32 --additional-urls "$ESP32_URL" firmware/hart_diy
+
+  demo:
+    name: Demo en el navegador (WebAssembly)
+    runs-on: ubuntu-latest
+    env:
+      EMSDK_VERSION: "6.0.13"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Cache de Emscripten
+        uses: actions/cache@v4
+        with:
+          path: emsdk
+          key: emsdk-${{ env.EMSDK_VERSION }}
+      - name: Instala Emscripten
+        run: |
+          test -d emsdk || git clone --depth 1 https://github.com/emscripten-core/emsdk.git emsdk
+          ./emsdk/emsdk install "$EMSDK_VERSION"
+          ./emsdk/emsdk activate "$EMSDK_VERSION"
+      - name: Compila la demo (la misma App y la misma página que el ESP32)
+        run: |
+          source ./emsdk/emsdk_env.sh
+          make -C sim wasm
+          ls -l sim/build/demo
+      - name: Prueba la demo con Node (escenarios, API, escritura, la fibra, velocidad)
+        run: |
+          source ./emsdk/emsdk_env.sh
+          node sim/wasm/prueba_demo.mjs sim/build/demo
+      - name: Prueba la demo en el navegador tamaño iPhone (WebKit = motor de Safari, y Chromium)
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps webkit chromium
+          node sim/wasm/prueba_navegador.mjs sim/build/demo capturas_demo webkit,chromium
+      - name: Capturas de la demo (artefacto)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas-demo
+          path: capturas_demo
+          if-no-files-found: ignore
+      - name: Paquete para GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: sim/build/demo
+
+  publicar-demo:
+    name: Publica la demo en GitHub Pages
+    needs: demo
+    # Solo desde main y solo si el repositorio es público: GitHub Pages no publica repositorios
+    # privados en el plan gratuito. Además hay que activarlo una vez: Settings -> Pages ->
+    # Build and deployment -> Source: GitHub Actions.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.publicar.outputs.page_url }}
+    steps:
+      - id: publicar
+        uses: actions/deploy-pages@v4

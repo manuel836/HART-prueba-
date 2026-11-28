@@ -13,7 +13,9 @@ sim/modelo_placa.*           modelo eléctrico (valores de SPICE) + ADS1115 virt
 sim/canal_hart.*             canal HART en modo bytes: bus, PhyBytes, equipos y DCS (S2)
 sim/phy_analogica.*          canal HART en modo analógico: FSK, ruido, front-end y ADC (S2b)
 sim/devices/sim_device.h     transmisor HART simulado (lo comparte tests/)
+sim/placa.h                  la placa: Firmware (la App con sus piezas) + Placa (modelo, canal, consola)
 sim/placa_virtual.cpp        programa: CLI interactiva, ejecutor de guiones y servidor web (S3)
+sim/wasm/                    la demo en el navegador (S7): demo.cpp (Emscripten), demo.js, pruebas (Node y navegador)
 sim/servidor_web.*           servidor HTTP con cpp-httplib (sim/third_party/, licencia MIT)
 sim/prueba_web.py            prueba HTTP en tiempo real contra placa_virtual --web (CI)
 sim/escenarios/*.json        qué hay conectado en bornes, puentes e interruptores
@@ -34,6 +36,8 @@ sim/placa_virtual --script sim/pruebas/s1_enclavamientos.txt -v   # un guion, mo
 sim/placa_virtual --escenario banco_hart7 --web 8080   # ademas sirve la pagina y la API (S3)
 make -C sim web-test                         # la API por HTTP en tiempo real (Python sin extras)
 make -C sim persistencia                     # ajustes y calibracion entre dos procesos (mismo --kv; parte de 'test')
+make -C sim wasm                             # la demo en WebAssembly -> sim/build/demo (necesita em++)
+make -C sim wasm-test                        # la prueba de la demo con Node
 ```
 
 En la CLI funcionan los mismos comandos que en el ESP32 (`help`) y además los de
@@ -266,6 +270,29 @@ momento: si apagan el DIP a la mitad, no sale nada más que la salida de corrien
 corriente real la da la placa (calibra antes con `cal ma`) o tu multímetro: la placa escribe
 `fijado X mA: escribe lo que marca tu multimetro` y esperas `medido <mA>`. `auto` usa la placa
 si la corriente pasa por su shunt (ALIMENTAR o 4 HILOS) y el multímetro en LAZO.
+
+## La demo en el navegador (S7)
+
+La misma placa virtual compilada a WebAssembly con Emscripten y publicada en GitHub Pages
+por el CI: se abre en el teléfono sin instalar nada. La página es la misma que sirve el
+ESP32; `demo.js` cambia `fetch()` de `/api/...` por la API de la placa virtual y agrega un
+panel para elegir el escenario, mover el DIP ESCRITURA, poner la PV y usar la consola.
+Diseño en [`docs/simulacion.md`](../docs/simulacion.md) §3.7.
+
+Para compilarla en la PC hace falta [Emscripten](https://emscripten.org) (emsdk, ~1 GB; el
+CI usa la versión 6.0.13) y Node para la prueba:
+
+```
+git clone https://github.com/emscripten-core/emsdk.git && cd emsdk
+./emsdk install 6.0.13 && ./emsdk activate 6.0.13 && source ./emsdk_env.sh && cd ..
+make -C sim wasm          # sim/build/demo: index.html, hart_demo.js, hart_demo.wasm, demo.js
+make -C sim wasm-test     # node sim/wasm/prueba_demo.mjs sim/build/demo
+node sim/wasm/prueba_navegador.mjs sim/build/demo capturas chromium   # la página en Chromium (Playwright)
+python3 -m http.server -d sim/build/demo 8000   # y abre http://localhost:8000
+```
+
+`?escenario=lazo_vivo` en la dirección elige el escenario al abrir. Los ajustes y la
+calibración viven en memoria: al recargar empieza de cero.
 
 ## Escenarios
 

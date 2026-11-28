@@ -213,6 +213,30 @@ Compilar `App` + placa virtual a WebAssembly (Emscripten) y publicarla con GitHu
 desde el CI. **Aceptación**: abre en Safari del iPhone, se elige el escenario y la
 página es la misma que servirá el ESP32. (Requiere el repositorio público.)
 
+Hecho (diseño en `docs/simulacion.md` §3.7): https://manuel836.github.io/HART-prueba-/
+- **La misma página y la misma App:**
+  - `tools/gen_demo.py` copia `web/index.html` sin cambios y solo le agrega `hart_demo.js`
+    (Emscripten 6.0.13) y `sim/wasm/demo.js`;
+  - `demo.js` cambia `fetch()` y `sendBeacon` de `/api/` por `app::Api::handle()` de la placa
+    virtual (`sim/placa.h`, la misma de `placa_virtual`);
+  - sin hilos (GitHub Pages no da COOP/COEP): la prueba de lazo y el ajuste corren en una
+    fibra (ASYNCIFY).
+- **Panel de la demo:** escenario (los 13; también `?escenario=`), DIP ESCRITURA, PV y consola.
+- **Pruebas en el CI:**
+  - `sim/wasm/prueba_demo.mjs` (Node, 20 verificaciones): la API, escritura con candados,
+    prueba de lazo y ajuste 4-20 mA en la fibra. En el runner corre a 2574× el tiempo real
+    (`banco_hart7`), 2390× (`lazo_vivo`) y 93× (`banco_analogico`);
+  - `sim/wasm/prueba_navegador.mjs`: la página completa tamaño iPhone 13 en **WebKit (el motor
+    de Safari)** y en Chromium, servida bajo `/HART-prueba-/` como GitHub Pages. Alimentar,
+    buscar, escribir el TAG, exportar el CSV, corriente fija y su salida al ocultar la página,
+    prueba de lazo, cambiar de escenario; sin errores, sin desbordes y sin ninguna petición a
+    `/api/` que salga a la red. Las capturas quedan como artefacto del CI.
+- **Encontró:** exportar JSON/CSV usa un enlace, no `fetch()`: en Pages bajaba un 404. Ahora
+  `demo.js` arma el archivo en memoria.
+- **Publicación:** el job `publicar-demo` la sube a GitHub Pages con cada push a `main`
+  (repositorio público; Settings → Pages → Source: GitHub Actions).
+- **Falta:** abrirla en Safari de un iPhone real.
+
 ---
 
 # Ruta B: hardware (cuando tengas los materiales)

@@ -209,10 +209,44 @@ Hecho en S5b:
 
 ### 3.7 Demo en el navegador (WebAssembly + GitHub Pages)
 
-La aplicación y la placa virtual se compilan con Emscripten a WebAssembly; en modo demo
-la página llama a `Module.api(método, ruta, cuerpo)` en lugar de `fetch()`. Un flujo de
-GitHub Actions publica la demo en GitHub Pages: cualquiera la abre desde el teléfono y
-"usa" el comunicador con transmisores simulados (requiere que el repositorio sea público).
+La placa virtual (`sim/placa.h`, la misma que usa `placa_virtual`) con la misma
+`app::App` se compila con Emscripten a WebAssembly (`sim/wasm/demo.cpp`). Un flujo de
+GitHub Actions la publica en GitHub Pages: cualquiera la abre desde el teléfono y "usa" el
+comunicador con transmisores simulados, sin instalar nada.
+
+- **La página es la misma** que sirve el ESP32: `tools/gen_demo.py` copia
+  `web/index.html` sin cambios y solo agrega al final del `<head>` `hart_demo.js` (el
+  módulo de Emscripten) y `sim/wasm/demo.js`.
+- `demo.js` cambia `fetch()` y `navigator.sendBeacon()` **solo para las rutas `/api/...`**:
+  en lugar de ir a la red llaman a `demo_api(método, ruta, cuerpo)`, que es la misma
+  `app::Api::handle()` del servidor web. La página no sabe que está en una demo; también la
+  salida de corriente fija al ocultar la página (CLAUDE.md §2.3) pasa por ahí.
+- El reloj virtual avanza con el tiempo real (`demo_avanzar` cada 40 ms; si la pestaña
+  estuvo en segundo plano no se pone al día de golpe).
+- **Sin hilos**: GitHub Pages no puede mandar las cabeceras COOP/COEP que piden los hilos
+  de WebAssembly. La prueba de lazo y el ajuste 4-20 mA (`hal::Worker`) corren en una
+  **fibra** de Emscripten (ASYNCIFY): `resume()` y `yield()` cambian de pila como los
+  semáforos de FreeRTOS en el ESP32 y el hilo a turnos en la PC.
+- Un **panel de la demo** (arriba de la página) elige el escenario (se guarda en el
+  teléfono y empieza de cero), mueve el DIP ESCRITURA, pone la PV del transmisor y tiene una
+  consola con los mismos comandos que el monitor serie (más `sim ...`). Los escenarios con
+  canal analógico se marcan porque son más pesados para un teléfono.
+- Los ajustes y la calibración viven solo en memoria: al recargar empieza de cero.
+
+Compilar y probar en la PC (necesita Emscripten; `sim/LEEME.md`):
+`make -C sim wasm` arma `sim/build/demo/` y `make -C sim wasm-test` la prueba con Node
+(`sim/wasm/prueba_demo.mjs`: escenarios, la API, una escritura con candados, la prueba de
+lazo y el ajuste por la fibra, y cuántas veces el tiempo real corre cada escenario).
+`sim/wasm/prueba_navegador.mjs` abre la demo ya compilada en un navegador de verdad, tamaño
+iPhone, con **WebKit (el motor de Safari)** y Chromium, servida bajo `/HART-prueba-/` como
+GitHub Pages: alimentar, buscar, escribir el TAG, exportar el CSV, corriente fija y su salida
+al ocultar la página, la prueba de lazo en la fibra, cambiar de escenario, sin errores, sin
+desbordes y sin ninguna petición a `/api/` que salga a la red.
+
+Publicarla: el job `demo` del CI la compila y la prueba en cada PR; `publicar-demo` la sube
+a GitHub Pages solo con un push a `main` y el repositorio público. Una vez en GitHub:
+Settings → Pages → Build and deployment → Source: **GitHub Actions**. La dirección queda
+`https://<usuario>.github.io/<repositorio>/` (se puede abrir con `?escenario=lazo_vivo`).
 
 ## 4. Pruebas
 
@@ -231,8 +265,11 @@ GitHub Actions publica la demo en GitHub Pages: cualquiera la abre desde el tel�
 - **UI**: `tools/capturas_web.js` toma capturas de la página con Chromium sin pantalla, en
   tamaño de teléfono, para revisar los PR (`docs/img/s3_*.png`, `s4_*`, `s5_*`, `s5b_*`). Falla si
   la página se sale por la derecha (en un teléfono, eso deja cortados los diálogos).
-- **CI**: `make -C tests test`, `make -C sim test`, compilación para ESP32 y, si existe,
-  la demo WebAssembly.
+- **Demo** (S7): `sim/wasm/prueba_demo.mjs` prueba con Node el módulo WebAssembly ya
+  compilado, como lo usa la página; `sim/wasm/prueba_navegador.mjs`, la página completa en
+  WebKit y Chromium tamaño iPhone (capturas como artefacto del CI).
+- **CI**: `make -C tests test`, `make -C sim test` y `web-test`, compilación para ESP32 y
+  la demo WebAssembly (compilada y probada; se publica desde `main`).
 
 ## 5. Lo que la simulación NO puede comprobar (queda para la Ruta B)
 

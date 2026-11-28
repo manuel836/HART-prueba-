@@ -167,10 +167,15 @@ sim/                       placa virtual (sim/LEEME.md): placa_virtual (CLI; --w
                            escenarios/*.json, pruebas/*.txt (guiones); make -C sim test / web-test
                            (test incluye persistencia: ajustes entre dos procesos con el mismo --kv)
                            servidor_web.* + third_party/cpp-httplib (MIT): la página y la API en la PC
+                           placa.h (Firmware + Placa: la comparten placa_virtual y la demo)
+                           wasm/ (S7): demo.cpp (Emscripten, Worker en fibra), demo.js (fetch -> API),
+                           prueba_demo.mjs (Node) y prueba_navegador.mjs (WebKit/Chromium tamaño iPhone);
+                           make -C sim wasm / wasm-test -> sim/build/demo (GitHub Pages)
 web/index.html             (S3) LA página (HTML+CSS+JS, sin CDNs, < 80 KB) -> tools/gen_ui_page.py ->
-                           src/app/ui_page.h (no editar a mano); S7: demo WebAssembly
+                           src/app/ui_page.h (no editar a mano); S7: la misma página + demo.js (gen_demo.py)
 tools/                     decodificador de capturas, DSP de referencia en Python, AFE, gen_ui_page.py,
-                           capturas_web.js (capturas de la página con Chromium sin pantalla)
+                           capturas_web.js (capturas de la página con Chromium sin pantalla),
+                           gen_demo.py (S7: arma la carpeta de la demo para GitHub Pages)
 hardware/                  planos_hart_diy_v2.pdf, láminas SVG/PNG, BOM, pcb_ruteada.json
   scripts/netlist.py       FUENTE ÚNICA del circuito (PCB, BOM y verificaciones)
   scripts/                 gen_schematic, sa_place (colocación), gen_pcb (ruteo) + export_pcb,

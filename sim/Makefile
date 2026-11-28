@@ -6,7 +6,7 @@ FW = ../firmware/hart_diy
 CORE_SRC = $(wildcard $(FW)/src/hart/*.cpp)
 APP_SRC = $(wildcard $(FW)/src/app/*.cpp)
 SIM_SRC = placa_virtual.cpp modelo_placa.cpp kv_archivo.cpp json_mini.cpp canal_hart.cpp phy_analogica.cpp
-HDRS = $(wildcard *.h devices/*.h ../tests/sim_channel.h $(FW)/src/hart/*.h $(FW)/src/app/*.h $(FW)/src/hal/*.h) $(FW)/config.h
+HDRS = $(wildcard *.h wasm/*.h devices/*.h ../tests/sim_channel.h $(FW)/src/hart/*.h $(FW)/src/app/*.h $(FW)/src/hal/*.h) $(FW)/config.h
 # Servidor web (cpp-httplib): su propia unidad de compilación, se compila una sola vez
 WEB_OBJ = servidor_web.o
 LIBS = -lm -pthread
@@ -71,11 +71,34 @@ web-test: placa_virtual
 ui-check:
 	python3 ../tools/gen_ui_page.py --check
 
+# S7: la demo en el navegador (Emscripten -> WebAssembly) en build/demo/, lista para GitHub
+# Pages: la MISMA página (../web/index.html) + hart_demo.js/.wasm + demo.js. Necesita em++
+# (emsdk); el CI lo instala. Sin hilos: el trabajador es una fibra (ASYNCIFY).
+EMXX ?= em++
+DEMO = build/demo
+WASM_SRC = wasm/demo.cpp modelo_placa.cpp kv_archivo.cpp json_mini.cpp canal_hart.cpp phy_analogica.cpp
+WASM_EXPORTS = _demo_escenarios,_demo_iniciar,_demo_avanzar,_demo_api,_demo_api_tipo,_demo_api_archivo,_demo_api_cuerpo,_demo_api_largo,_demo_cli
+WASM_FLAGS = -std=c++17 -O2 -sASYNCIFY -sMODULARIZE=1 -sEXPORT_NAME=HartDemo -sENVIRONMENT=web,node \
+  -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 -sEXPORTED_FUNCTIONS=$(WASM_EXPORTS) \
+  -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8 --embed-file escenarios@/escenarios
+
+wasm: $(DEMO)/hart_demo.js
+
+$(DEMO)/hart_demo.js: $(WASM_SRC) $(APP_SRC) $(CORE_SRC) $(HDRS) $(wildcard escenarios/*.json) wasm/demo.js \
+                      ../web/index.html ../tools/gen_demo.py
+	mkdir -p $(DEMO)
+	$(EMXX) $(WASM_FLAGS) -o $@ $(WASM_SRC) $(APP_SRC) $(CORE_SRC)
+	python3 ../tools/gen_demo.py ../web/index.html wasm/demo.js $(DEMO)
+
+# La demo con Node, como la usa la página (escenarios, API, escritura, la fibra, velocidad)
+wasm-test: wasm
+	node wasm/prueba_demo.mjs $(DEMO)
+
 ../tests/hart_decode:
 	$(MAKE) -C ../tests hart_decode
 
 clean:
 	rm -f placa_virtual placa_virtual.exe $(WEB_OBJ)
-	rm -rf capturas
+	rm -rf capturas build
 
-.PHONY: all test guiones capturas persistencia capturas-py web-test ui-check clean
+.PHONY: all test guiones capturas persistencia capturas-py web-test ui-check wasm wasm-test clean
