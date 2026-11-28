@@ -160,9 +160,22 @@ Hecho en S5a:
 - **Pruebas:** `tests/test_api.cpp` (227), `sim/pruebas/s5_escritura.txt` (72) y la
   escritura por HTTP en `make -C sim web-test`.
 
-Falta (S5b): prueba de lazo (`run_loop_check`), ajuste 4-20 mA (`run_current_trim`),
-corriente fija con `FixedCurrentWatchdog` y salida automática, modo experto (cmd 6, 42 y
-los que el firmware no sabe armar).
+Hecho en S5b:
+- **Ajuste 4-20 mA.** Contra el DAC simulado con error (4.007 / 20.008 mA antes), con la placa
+  calibrada: 4.000 y 20.000 mA ± 0.002 en el patrón. Con el multímetro tecleado en un lazo
+  vivo (con bypass), igual.
+- **Siempre sale de corriente fija.** El equipo sale al terminar y también si se interrumpe:
+  con 'salir', con el DIP apagado a la mitad (no sale ningún cmd 45/46 más), al perder la
+  página o porque nadie teclea la lectura en 5 min.
+- **Corriente fija.** Sale con 'salir', al cerrar u ocultar la página, al perder la conexión,
+  tras 5 min sin uso o si se corta la alimentación. Sale aunque hayan apagado el DIP, con la
+  autorización de la entrada (lo decidió el usuario); esa autorización no sirve para nada más.
+- **Modo experto.** Dirección de sondeo, reset y comandos crudos (específicos 128..253, con
+  confirmación). Lo decidió el usuario.
+- **Pruebas:**
+  - `tests/test_api.cpp` (273, con el trabajador a pasos);
+  - `sim/pruebas/s5b_corriente.txt` (63) y `s5b_ajuste.txt` (98);
+  - la corriente fija por HTTP en `make -C sim web-test`.
 
 ## S6 — Drivers del ESP32 (compilados, sin placa)
 

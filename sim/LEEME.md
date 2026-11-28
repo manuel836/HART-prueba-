@@ -122,7 +122,7 @@ captura (un mensaje del firmware que se coló entre las muestras): solo leen cue
 | `sim tiempo paso <ms>` | avanza el reloj virtual (guiones) |
 | `sim tiempo x1\|x10\|x<n>` | velocidad del reloj en modo interactivo |
 | `sim espera [max_ms]` | avanza el reloj hasta que termina la operación HART en curso |
-| `sim equipos` | equipos HART del escenario: dirección, TAG, PV, salida en mA, fallas, contadores (`escrituras N`: las escrituras que le **llegaron** al equipo) |
+| `sim equipos` | equipos HART del escenario: dirección, TAG, PV, salida en mA, `FIJA x mA` si está en corriente fija, fallas, contadores (`escrituras N`: las escrituras que le **llegaron** al equipo) |
 | `sim pv <equipo> <valor>` | PV de un equipo (su corriente la sigue; libera la salida forzada) |
 | `sim hart <equipo> sin_respuesta\|burst\|protegido\|bloqueo on\|off` | fallas y modos del equipo |
 | `sim hart <equipo> checksum\|ocupado <n>` | las siguientes n respuestas con checksum malo / código 32 |
@@ -184,7 +184,9 @@ con `--check`).
 | `POST /api/write/prepare {"dir":0,"campo":"tag","valor":"PT-102","bypass":false}` | (S5) pasa los candados y prepara: devuelve antes → después, riesgo, `token` y `vence_ms`. 409 con `{"error","codigo"}` si un candado no pasa (el texto es `guard_text()` tal cual); 400 si el dato no sirve |
 | `POST /api/write/commit {"token":N}` | (S5) vuelve a pasar los candados con lo de **ese** momento y la envía (202); el resultado llega en `GET /api/write` |
 | `POST /api/write/cancel` | (S5) descarta la escritura preparada |
-| `GET /api/write` | (S5) estado (`libre`, `pendiente`, `enviando`, `releyendo`, `listo`), lo pendiente con los segundos que le quedan y el último resultado: código, clase, eco, antes, releído |
+| `POST /api/write/salir {"motivo":"..."}` | (S5b) sale de corriente fija o interrumpe la prueba / el ajuste; acepta `text/plain` (sendBeacon) |
+| `POST /api/write/medido {"ma":4.012}` | (S5b) la lectura del multímetro que pide la prueba o el ajuste |
+| `GET /api/write` | (S5) estado (`libre`, `pendiente`, `enviando`, `releyendo`, `listo`, `operando`), lo pendiente con los segundos que le quedan, `fija` (equipo, mA, cuándo sale sola), `operacion` (paso, si espera la lectura del multímetro) y el último resultado: código, clase, eco, antes, releído, puntos de la prueba o el ajuste |
 
 **Lectura en vivo.** Mientras la página la pida (cada 300 ms; se detiene sola 3 s después
 de la última petición), la placa lee sin parar al equipo elegido. Usa el cmd 1, que tiene
@@ -197,7 +199,7 @@ operación (escanear, `info`, la CLI) la interrumpe sin cortar la trama que est�
 CLI (`WriteService`, ver abajo). Todo lo demás que lanza la API son lecturas de la lista blanca
 `hart::is_read_command()` (`tests/test_api.cpp` lo verifica trama por trama).
 
-## Escritura con candados (S5a)
+## Escritura con candados (S5)
 
 Toda escritura pasa por `app::WriteService` (`firmware/hart_diy/src/app/write_service.*`), que
 usa `hart::check_write()` y `hart::WriteSession` del núcleo. No hay otro camino: el maestro
@@ -209,18 +211,19 @@ privada), y `HartMaster::request()` rechaza todo lo que no sea una lectura conoc
 > scan
 > info                                   (cmd 0 + cmd 15: sin esto no se prepara nada)
 > wr 0 rango 0 600 kPa
-[escritura] preparada para dir 0 'PT-101' (ID 123456): cmd 35 (Escribir rango de la PV (LRV/URV)):
-rango 0 .. 1000 kPa -> rango 0 .. 600 kPa. Riesgo: cambia la medicion que ve el DCS. Confirma con
-'confirmar 44036' antes de 30 s (o 'cancelar')
+[escritura] preparada para dir 0 'PT-101' (ID 123456): cmd 35 (Escribir rango de la PV (LRV/URV)): rango 0 .. 1000 kPa -> rango 0 .. 600 kPa
+[escritura] Riesgo: cambia la medicion que ve el DCS. Confirma con 'confirmar 44036' antes de 30 s (o 'cancelar')
 > confirmar 44036
 [escritura] dir 0 'PT-101' cmd 35: OK (eco correcto). Antes: rango 0 .. 1000 kPa. Releido: rango 0 .. 600 kPa (coincide)
 ```
 
 | Comando | Qué hace |
 |---|---|
-| `wr <dir> <campo> <valor...> [bypass]` | prepara: candados, petición armada por el núcleo, antes → después y el código de confirmación |
+| `wr <dir> <campo> <valor...> [bypass] [experto] [placa\|multimetro]` | prepara: candados, petición armada por el núcleo, antes → después y el código de confirmación (las banderas van al final, en cualquier orden) |
 | `confirmar <código>` | la envía si los candados siguen pasando **ahora**, es el mismo equipo y no pasaron 30 s |
-| `cancelar` | descarta la escritura preparada |
+| `cancelar` | descarta la escritura preparada (o interrumpe la prueba de lazo / el ajuste) |
+| `salir` | (S5b) sale de corriente fija (cmd 40 con 0 mA) o interrumpe la prueba de lazo / el ajuste, que salen solos |
+| `medido <mA>` | (S5b) lo que marca tu multimetro, cuando la prueba de lazo o el ajuste lo piden |
 
 Campos: `tag` (cmd 18), `descriptor` (18), `fecha` dd/mm/aaaa (18), `mensaje` (17), `tag_largo`
 (22, HART 6+), `ensamble` (19), `rango <LRV> <URV> [unidades]` (35), `unidades` (44),
@@ -236,8 +239,33 @@ escribir siempre se relee (cmd 13/12/20/16/15) y se muestra antes / después / r
 código del equipo se interpreta con `classify_rc()` (OK, AVISO 8/14, ERROR, OCUPADO) y el eco
 con `echo_matches()`. Todo queda en la bitácora con `[escritura]`.
 
-Llegan en S5b: prueba de lazo, ajuste 4-20 mA, corriente fija con `FixedCurrentWatchdog` y
-modo experto (cmd 6, 42 y los que el firmware no sabe armar).
+### Salida 4-20 mA y modo experto (S5b)
+
+| Campo | Qué hace |
+|---|---|
+| `corriente <mA>` | cmd 40: corriente fija de 3.5 a 23 mA con `FixedCurrentWatchdog`; `corriente 0` sale por el camino normal (sirve para un equipo que ya estaba fijo, p. ej. después de un reinicio de la placa: `info` lo muestra en `estado: 0x08`) |
+| `prueba_lazo [mA...] [espera <s>]` | `hart::run_loop_check()`: fija cada punto (de fábrica 4 8 12 16 20, 5 s), mide y al final sale de corriente fija |
+| `ajuste_ma` | `hart::run_current_trim()`: fija 4 y 20 mA y corrige el cero y la ganancia (cmd 45/46) hasta ± 0.002 mA; al final, y también si falla o se interrumpe, sale de corriente fija |
+| `direccion <0..63>` | cmd 6 (**experto**): 0 = salida 4-20 mA activa; otra = multidrop (salida fija en 4 mA). Se comprueba con un cmd 0 en la dirección nueva y lo leído del equipo se muda con él |
+| `reset` | cmd 42 (**experto**): reinicia el equipo; se relee 3 s después |
+| `crudo <cmd> [hex]` | (**experto**) lo que el firmware no sabe armar: específicos 128..253, 254/255 y desconocidos. Se niega para lecturas y para los comandos que el firmware arma (p. ej. el 40 va siempre con el vigilante) |
+
+**Corriente fija.** Sale (cmd 40 con 0 mA) con `salir`, si la pidió la página y la cierras u
+ocultas (`navigator.sendBeacon` → `/api/write/salir`) o deja de preguntar 10 s
+(`HART_FIXED_CURRENT_WEB_LOST_MS`), tras 5 min sin uso (`HART_FIXED_CURRENT_IDLE_MS`), o si se
+corta la alimentación que da la placa (el transmisor se apaga y vuelve con su salida normal). La
+salida usa la autorización con la que se **entró**: sale aunque después apaguen el DIP ESCRITURA,
+y esa autorización no sirve para ninguna otra escritura. En modo escucha no transmite ni para
+salir: avisa y sale al apagar la escucha. Un solo equipo en corriente fija a la vez.
+
+**Prueba de lazo y ajuste.** `run_loop_check()` y `run_current_trim()` del núcleo se usan tal
+cual (ya salen de corriente fija en todos los caminos). Corren en un trabajador a pasos
+(`hal::Worker`: en la PC un hilo que solo avanza cuando la App le da el turno; en el ESP32 una
+tarea de FreeRTOS). Cada petición que arman pasa por `check_write()` con el contexto de ese
+momento: si apagan el DIP a la mitad, no sale nada más que la salida de corriente fija. La
+corriente real la da la placa (calibra antes con `cal ma`) o tu multímetro: la placa escribe
+`fijado X mA: escribe lo que marca tu multimetro` y esperas `medido <mA>`. `auto` usa la placa
+si la corriente pasa por su shunt (ALIMENTAR o 4 HILOS) y el multímetro en LAZO.
 
 ## Escenarios
 

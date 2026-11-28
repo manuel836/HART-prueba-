@@ -74,6 +74,14 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
     protegido, con un código vencido o de otro equipo, ni en un lazo vivo sin confirmar
     "lazo en manual / bypass". En la simulación lo comprueba el propio transmisor, que
     cuenta las escrituras que le llegan.
+- ✅ Salida 4-20 mA y modo experto (S5b):
+  - **Corriente fija** (`wr 0 corriente 12`): una barra roja en la página para salir. La placa
+    sale sola al cerrar u ocultar la página, al perder la conexión o tras 5 min sin uso.
+  - **Prueba de lazo** y **ajuste 4-20 mA** (cmd 45/46): miden con la placa o con tu
+    multímetro (la placa te pide cada lectura). Con la placa calibrada, el ajuste deja 4.000
+    y 20.000 mA ± 0.002 mA. El equipo sale de corriente fija al terminar, y también si se
+    interrumpe a la mitad.
+  - **Modo experto**: dirección de sondeo, reinicio y comandos del fabricante en hexadecimal.
 - ✅ Ajustes y calibración (S4): `set` y la sección "Ajustes" de la página guardan en NVS
   (en la PC, en el archivo de `--kv`):
   - la amplitud de TX, el centro del DAC y los umbrales de portadora;
@@ -137,7 +145,7 @@ pieza. Después se arma el hardware ([`docs/guia_fisica.md`](docs/guia_fisica.md
 | S2. Canal HART virtual (modo bytes y analógico) y maestro HART | ✅ |
 | S3. Interfaz web y API | ✅ |
 | S4. Ajustes y calibración | ✅ |
-| S5. Escritura, prueba de lazo y ajuste 4-20 mA | S5a ✅ (escritura) · S5b ⏳ (prueba de lazo, ajuste 4-20 mA, experto) |
+| S5. Escritura, prueba de lazo y ajuste 4-20 mA | ✅ |
 | S6. Drivers del ESP32 (compilados) | ⏳ |
 | S7. Demo en el navegador (opcional) | ⏳ |
 

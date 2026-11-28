@@ -8,6 +8,10 @@
 //   node tools/capturas_web.js http://127.0.0.1:18082 docs/img ajustes
 //   cd sim && (echo "sim dip escritura on"; sleep 300) | ./placa_virtual --escenario banco_hart7 --web 18083 &
 //   node tools/capturas_web.js http://127.0.0.1:18083 docs/img escritura
+//   cd sim && (echo "sim dip escritura on"; sleep 300) | ./placa_virtual --escenario banco_hart7 --web 18084 &
+//   node tools/capturas_web.js http://127.0.0.1:18084 docs/img salida
+//   cd sim && (echo "sim dip escritura on"; sleep 300) | ./placa_virtual --escenario lazo_vivo --web 18085 &
+//   node tools/capturas_web.js http://127.0.0.1:18085 docs/img multimetro
 //
 // Requiere Playwright (npm i playwright; o el que ya traiga el entorno). No corre en el CI:
 // las capturas se guardan en docs/img/ y se muestran en el PR.
@@ -105,6 +109,65 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await page.evaluate(() => document.getElementById("wr-msg").scrollIntoView({ block: "center" }));
     await sleep(500);
     await page.screenshot({ path: `${dir}/s5_3_resultado.png` });
+  } else if (modo === "salida") {
+    // banco_hart7 con el DIP en ON (S5b): prueba de lazo con la placa y corriente fija con la
+    // barra de abajo para salir
+    await page.click("#b-alim");
+    await sleep(1500);
+    await page.click("#b-scan");
+    await page.waitForSelector("#lista button", { timeout: 20000 });
+    await sleep(6000);
+    await page.evaluate(() => { document.getElementById("sal").open = true; });
+    await sleep(800);
+    await page.fill("#s-esp", "3");
+    await page.click('button[data-wr="prueba_lazo"]');
+    await page.waitForSelector("#ov:not([hidden])", { timeout: 5000 });
+    await page.click("#ov-ok");
+    await page.waitForSelector("#op:not([hidden])", { timeout: 10000 });
+    await sleep(1500);
+    await page.evaluate(() => { document.getElementById("op").scrollIntoView({ block: "center" }); });
+    await page.screenshot({ path: `${dir}/s5b_1_prueba_en_curso.png` });
+    await page.waitForFunction(() => document.querySelector("#op-res table"), null, { timeout: 60000 });
+    out.prueba = await page.textContent("#s-msg");
+    await page.evaluate(() => { document.getElementById("op-res").scrollIntoView({ block: "center" }); });
+    await sleep(500);
+    await page.screenshot({ path: `${dir}/s5b_2_prueba_resultado.png` });
+    await page.fill("#s-ma", "12");
+    await page.click('button[data-wr="corriente"]');
+    await page.waitForSelector("#ov:not([hidden])", { timeout: 5000 });
+    await page.click("#ov-ok");
+    await page.waitForSelector("#fija:not([hidden])", { timeout: 10000 });
+    await sleep(2500);
+    out.fija = await page.textContent("#fija-t");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await sleep(300);
+    await page.screenshot({ path: `${dir}/s5b_3_corriente_fija.png` });
+    await page.click("#b-fija-x");
+    await page.waitForSelector("#fija", { state: "hidden", timeout: 10000 });
+    out.salio = true;
+  } else if (modo === "multimetro") {
+    // lazo_vivo con el DIP en ON (S5b): ajuste 4-20 mA en un lazo del DCS, con bypass y el
+    // multímetro del técnico (la placa pide cada lectura)
+    await page.click("#b-scan");
+    await page.waitForSelector("#lista button", { timeout: 20000 });
+    await sleep(6000);
+    await page.evaluate(() => { document.getElementById("sal").open = true; });
+    await page.check("#wr-bp");
+    await sleep(800);
+    out.medicion = await page.textContent("#s-medt");
+    await page.click('button[data-wr="ajuste_ma"]');
+    await page.waitForSelector("#ov:not([hidden])", { timeout: 5000 });
+    out.confirmar = await page.textContent("#ov-r");
+    await page.click("#ov-ok");
+    await page.waitForSelector("#op-in:not([hidden])", { timeout: 15000 });
+    await page.fill("#op-ma", "4.007");
+    await page.evaluate(() => { document.getElementById("op").scrollIntoView({ block: "center" }); });
+    await sleep(500);
+    await page.screenshot({ path: `${dir}/s5b_4_multimetro.png` });
+    await page.click("#b-op-x");
+    await page.waitForFunction(() => /Salio de corriente fija/.test(document.getElementById("s-msg").textContent),
+                               null, { timeout: 20000 });
+    out.interrumpido = await page.textContent("#s-msg");
   } else {
     // lazo_vivo: ALIMENTAR se niega (enclavamiento) y la escucha muestra al DCS
     await page.click("#b-alim");
