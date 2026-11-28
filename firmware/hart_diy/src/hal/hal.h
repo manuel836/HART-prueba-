@@ -7,3 +7,4 @@
 #include "hart_phy.h"
 #include "kv_store.h"
 #include "meas_io.h"
+#include "worker.h"

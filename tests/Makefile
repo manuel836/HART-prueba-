@@ -24,8 +24,8 @@ master_tests: test_master.cpp fake_bus.h ../sim/devices/sim_device.h $(APP_SRC) 
 	$(CXX) $(CXXFLAGS) -o $@ test_master.cpp $(APP_SRC) $(SRC) -lm
 
 # API web (S3): rutas, enclavamientos, en vivo, exportación; solo lecturas en el lazo
-api_tests: test_api.cpp fakes_hal.h fake_bus.h ../sim/devices/sim_device.h $(APP_SRC) $(APP)/*.h $(HAL)/*.h $(SRC) $(CORE)/*.h ../firmware/hart_diy/config.h
-	$(CXX) $(CXXFLAGS) -o $@ test_api.cpp $(APP_SRC) $(SRC) -lm
+api_tests: test_api.cpp fakes_hal.h fake_bus.h thread_worker.h ../sim/devices/sim_device.h $(APP_SRC) $(APP)/*.h $(HAL)/*.h $(SRC) $(CORE)/*.h ../firmware/hart_diy/config.h
+	$(CXX) $(CXXFLAGS) -o $@ test_api.cpp $(APP_SRC) $(SRC) -lm -pthread
 
 test: hart_tests app_tests master_tests api_tests sketch_check app_macro_check
 	./hart_tests
