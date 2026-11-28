@@ -69,7 +69,7 @@
 #define HART_LIVE_LEASE_MS    3000
 #define HART_LIVE_CMD3_MS     4000
 #define HART_LIVE_CMD2_MS     8000
-#define HART_DIY_APP_VERSION  "0.5.0 (S5a)"   // la aplicación (src/app): fase del plan
+#define HART_DIY_APP_VERSION  "0.5.1 (S5b)"   // la aplicación (src/app): fase del plan
 
 // ---------------------------------------------------------------- WiFi (S6)
 // Punto de acceso de la placa. Son los valores de FÁBRICA: cámbialos con
@@ -84,3 +84,4 @@
 // cmd 6/42/específicos/desconocidos y confirmación en 2 pasos. 0 = firmware de solo lectura.
 #define HART_ALLOW_WRITES     1
 #define HART_FIXED_CURRENT_IDLE_MS 300000   // salir solo de corriente fija (cmd 40) tras 5 min sin uso
+#define HART_FIXED_CURRENT_WEB_LOST_MS 10000   // pedida desde la página: salir si deja de preguntar 10 s

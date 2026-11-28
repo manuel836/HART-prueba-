@@ -559,6 +559,14 @@ void HartService::report_info_(const DeviceInfo& d) {
   con_.printf("  preambulos que pide: %u", c.min_preambles_m2s);
   if (c.has_h6) con_.printf("  contador de cambios de configuracion: %u", c.config_change_counter);
   con_.write("\n");
+  // Bits de estado de la última respuesta (p. ej. 0x08 = corriente de lazo FIJA: un equipo
+  // que quedó fijo antes de un reinicio de la placa se saca con 'wr <dir> corriente 0')
+  if (d.last_status) {
+    char st[160];
+    hart::device_status_text(d.last_status, st, sizeof st);
+    con_.printf("  estado: 0x%02X (%s)%s\n", d.last_status, st,
+                (d.last_status & 0x08) ? ": para sacarlo, 'wr <dir> corriente 0'" : "");
+  }
 }
 
 void HartService::report_pv_(const DeviceInfo& d) {
