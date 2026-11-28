@@ -1,6 +1,6 @@
 // ui_page.h — GENERADO por tools/gen_ui_page.py desde web/index.html. NO EDITAR A MANO:
 // edita web/index.html y corre:  python3 tools/gen_ui_page.py
-// 51043 bytes (limite 80 KB), sha256 28ffb56fc60c9370
+// 60801 bytes (limite 80 KB), sha256 197fe86e99c2acda
 #pragma once
 static const char UI_PAGE_HTML[] = R"HARTUI(<!doctype html>
 <html lang="es">
@@ -121,6 +121,16 @@ input.wide{width:100%}
 .ov .ab{font-size:18px;margin:6px 0;word-break:break-word}
 .ov .ab b{color:var(--mut);font-weight:600}
 .ov .cd{font-size:15px;color:var(--mut);margin:6px 0 10px}
+.fija{position:fixed;left:0;right:0;bottom:0;z-index:8;background:#4a1500;border-top:3px solid var(--err);
+  padding:10px 16px calc(10px + env(safe-area-inset-bottom));text-align:center}
+.fija b{display:block;font-size:19px;color:#fff}
+.fija .btn{margin:8px auto 0;width:100%;max-width:540px;display:block}
+body.fijo{padding-bottom:150px}
+.wr h3{font-size:17px;margin:14px 0 4px}
+.op{border:2px solid var(--warn);border-radius:12px;padding:10px;margin-top:10px}
+table.pts{width:100%;border-collapse:collapse;margin-top:8px;font-size:16px}
+table.pts th,table.pts td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:right}
+table.pts th:first-child,table.pts td:first-child{text-align:left}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -132,6 +142,11 @@ input.wide{width:100%}
   <span id="car" class="dot" title="Portadora HART en el lazo (el LED azul)"><i></i><span id="car-t">PORTADORA</span></span>
 </header>
 <div id="esc" class="esc">ESCRITURA: …</div>
+<div id="fija" class="fija" hidden role="alert">
+  <b id="fija-t">EN CORRIENTE FIJA</b>
+  <span id="fija-s" class="small"></span>
+  <button id="b-fija-x" class="btn sel alim" type="button">SALIR DE CORRIENTE FIJA</button>
+</div>
 <noscript><main><div class="card">Esta página necesita JavaScript.</div></main></noscript>
 <main id="app">
 
@@ -182,11 +197,11 @@ input.wide{width:100%}
     <summary>Más datos del equipo</summary>
     <dl id="e-det"></dl>
   </details>
+  <label id="wr-bp-box" class="chk" hidden><input id="wr-bp" type="checkbox">
+    <span>Modo LAZO (lazo vivo): confirmo que el lazo está en MANUAL o que el bypass está autorizado</span></label>
   <details id="wr" class="wr" style="margin-top:6px">
     <summary>Escribir en el equipo</summary>
     <div id="wr-lock" class="lock"></div>
-    <label id="wr-bp-box" class="chk" hidden><input id="wr-bp" type="checkbox">
-      <span>Modo LAZO (lazo vivo): confirmo que el lazo está en MANUAL o que el bypass está autorizado</span></label>
     <h3 style="font-size:17px;margin:12px 0 4px">Identificación</h3>
     <div class="fld"><label for="w-tag">TAG (8)</label><input id="w-tag" maxlength="8" autocomplete="off"></div>
     <div class="fld"><label for="w-descriptor">Descriptor (16)</label><input id="w-descriptor" maxlength="16" autocomplete="off"></div>
@@ -212,6 +227,54 @@ input.wide{width:100%}
       <button class="btn wr-b" type="button" data-wr="urv_actual">URV = PROCESO</button>
     </div>
     <div id="wr-msg" class="msg"></div>
+  </details>
+  <details id="sal" class="wr" style="margin-top:6px">
+    <summary>Salida 4-20 mA: corriente fija, prueba de lazo, ajuste</summary>
+    <div id="s-lock" class="lock"></div>
+    <div class="small">Mientras el equipo esté en corriente fija, el DCS ve ese valor. La placa lo saca sola si cierras
+      u ocultas esta página (no bloquees el teléfono), si se pierde la conexión o tras 5 min sin uso.</div>
+    <div class="fld" style="margin-top:8px"><label for="s-med">Corriente real medida con</label>
+      <select id="s-med"><option value="auto">automático</option><option value="placa">la placa (shunt)</option>
+        <option value="multimetro">mi multímetro</option></select></div>
+    <div id="s-medt" class="small"></div>
+    <h3>Corriente fija (cmd 40)</h3>
+    <div class="fld"><label for="s-ma">mA (3.5 a 23; 0 = salir)</label><input id="s-ma" inputmode="decimal" value="12"></div>
+    <button class="btn wr-b" type="button" data-wr="corriente" style="width:100%">FIJAR CORRIENTE</button>
+    <h3>Prueba de lazo</h3>
+    <div class="fld"><label for="s-pts">Puntos en mA</label><input id="s-pts" value="4 8 12 16 20" autocomplete="off"></div>
+    <div class="fld"><label for="s-esp">Espera en cada punto (s)</label><input id="s-esp" inputmode="numeric" value="5"></div>
+    <button class="btn wr-b" type="button" data-wr="prueba_lazo" style="width:100%">PROBAR EL LAZO</button>
+    <h3>Ajuste 4-20 mA (cmd 45/46)</h3>
+    <div class="small">Fija 4 y 20 mA y corrige el cero y la ganancia de la salida con la corriente real.</div>
+    <button class="btn wr-b" type="button" data-wr="ajuste_ma" style="width:100%;margin-top:6px">AJUSTAR 4-20 mA</button>
+    <div id="op" class="op" hidden>
+      <div id="op-t"></div>
+      <div id="op-in" hidden>
+        <div class="fld" style="margin-top:8px"><label for="op-ma">Tu multímetro marca (mA)</label>
+          <input id="op-ma" inputmode="decimal" autocomplete="off"></div>
+        <button id="b-op-ma" class="btn sel" type="button" style="width:100%">ENVIAR LECTURA</button>
+      </div>
+      <button id="b-op-x" class="btn" type="button" style="width:100%;margin-top:8px">INTERRUMPIR (sale de corriente fija)</button>
+    </div>
+    <div id="op-res"></div>
+    <div id="s-msg" class="msg"></div>
+  </details>
+  <details id="exp" class="wr" style="margin-top:6px">
+    <summary>Modo experto</summary>
+    <div id="x-lock" class="lock"></div>
+    <label class="chk"><input id="x-on" type="checkbox">
+      <span>Activo el modo experto: sé lo que hace cada comando (dirección de sondeo, reinicio y comandos del fabricante)</span></label>
+    <div class="fld"><label for="x-dir">Dirección de sondeo (0 a 63)</label><input id="x-dir" inputmode="numeric"></div>
+    <div class="small">Distinta de 0 = multidrop: la salida queda fija en 4 mA y el DCS deja de ver la medición.</div>
+    <div class="two" style="margin-top:6px">
+      <button class="btn wr-b" type="button" data-wr="direccion">ESCRIBIR DIRECCIÓN</button>
+      <button class="btn wr-b" type="button" data-wr="reset">REINICIAR EQUIPO</button>
+    </div>
+    <h3>Comando del fabricante</h3>
+    <div class="fld"><label for="x-cmd">Comando (128 a 253)</label><input id="x-cmd" inputmode="numeric"></div>
+    <div class="fld"><label for="x-hex">Datos en hex</label><input id="x-hex" placeholder="01 0A FF" autocomplete="off"></div>
+    <button class="btn wr-b" type="button" data-wr="crudo" style="width:100%">ENVIAR COMANDO</button>
+    <div id="x-msg" class="msg"></div>
   </details>
 </section>
 
@@ -373,8 +436,9 @@ function renderState(st) {
   // escritura
   const e = $("esc");
   e.classList.toggle("on", !!W.dip);
-  e.textContent = W.dip ? "DIP ESCRITURA EN ON · esta versión solo lee (las escrituras llegan en S5)"
+  e.textContent = W.dip ? "DIP ESCRITURA EN ON · cada escritura pide confirmación"
                         : "ESCRITURA BLOQUEADA · DIP ESCRITURA apagado";
+  renderFixed(W);
   // portadora
   $("car").classList.toggle("on", !!H.portadora);
   $("car-t").textContent = H.portadora && H.nivel_mvpp ? `PORTADORA ${H.nivel_mvpp} mVpp` : "PORTADORA";
@@ -726,9 +790,19 @@ function renderWriteLock() {
     !W.dip ? "DIP ESCRITURA apagado: no sale ninguna escritura (enciéndelo solo cuando vayas a escribir)." :
     !d || !d.info ? "Leyendo los datos del equipo…" :
     d.rango && d.rango.protegido ? "El equipo está protegido contra escritura (puente o interruptor del transmisor)." : "";
-  const k = $("wr-lock");
-  k.className = "lock" + (why ? " no" : "");
-  k.textContent = why || `Listo para escribir en ${d.tag || "el equipo"} (dir ${d.dir}). Cada escritura pide confirmación.`;
+  for (const id of ["wr-lock", "s-lock", "x-lock"]) {
+    const k = $(id);
+    k.className = "lock" + (why ? " no" : "");
+    k.textContent = why || `Listo para escribir en ${d.tag || "el equipo"} (dir ${d.dir}). Cada escritura pide confirmación.`;
+  }
+  // de dónde saldría la corriente real en modo automático
+  const M = st.meas || {};
+  const viaPlaca = L.modo === "ALIMENTAR" || (M.ok && Math.abs(M.ma) >= 3);
+  const sel = $("s-med").value;
+  const placa = sel === "placa" || (sel === "auto" && viaPlaca);
+  $("s-medt").textContent = placa
+    ? "Con la placa" + ((st.cal || {}).ma_de_fabrica ? ": SIN CALIBRAR, calibra primero la medición de mA en Ajustes." : " (calibrada).")
+    : "Con tu multímetro en serie: la placa te pide cada lectura.";
 }
 function wrValue(campo) {
   const v = id => $(id).value.trim();
@@ -737,17 +811,25 @@ function wrValue(campo) {
     case "unidades": return v("w-unid");
     case "amortiguamiento": return v("w-amort").replace(",", ".");
     case "funcion": return $("w-func").value;
-    case "cero": case "lrv_actual": case "urv_actual": return "";
+    case "cero": case "lrv_actual": case "urv_actual": case "ajuste_ma": case "reset": return "";
+    case "corriente": return v("s-ma").replace(",", ".");
+    case "prueba_lazo": return `${v("s-pts")} espera ${v("s-esp") || 5}`;
+    case "direccion": return v("x-dir");
+    case "crudo": return `${v("x-cmd")} ${v("x-hex")}`.trim();
   }
   const f = WR_ID.find(x => x[0] === campo);
   return f ? v(f[1]) : "";
 }
-function wrMsg(cls, t) { const m = $("wr-msg"); m.className = "msg " + cls; m.textContent = t; }
+const OUT_SAL = ["corriente", "prueba_lazo", "ajuste_ma"], OUT_EXP = ["direccion", "reset", "crudo"];
+function wrMsg(cls, t, id) { const m = $(id || S.wrOut || "wr-msg"); m.className = "msg " + cls; m.textContent = t; }
 let ovTimer = null;
 function closeOv() { $("ov").hidden = true; if (ovTimer) { clearInterval(ovTimer); ovTimer = null; } }
 async function wrPrepare(campo) {
   if (S.sel === null) return;
-  const r = await api("/api/write/prepare", { dir: S.sel, campo, valor: wrValue(campo), bypass: $("wr-bp").checked });
+  S.wrOut = OUT_SAL.includes(campo) ? "s-msg" : OUT_EXP.includes(campo) ? "x-msg" : "wr-msg";
+  S.wrOp = campo === "prueba_lazo" || campo === "ajuste_ma";
+  const r = await api("/api/write/prepare", { dir: S.sel, campo, valor: wrValue(campo), bypass: $("wr-bp").checked,
+    experto: $("x-on").checked, medicion: $("s-med").value });
   if (!r.ok) { wrMsg("error", r.j.error || "no se pudo preparar"); return; }
   const p = r.j.pendiente;
   if (!p) { wrMsg("error", "no quedó nada pendiente"); return; }
@@ -765,29 +847,108 @@ async function wrPrepare(campo) {
   tick();
   ovTimer = setInterval(tick, 500);
 }
-$("wr").addEventListener("click", ev => {
+for (const id of ["wr", "sal", "exp"]) $(id).addEventListener("click", ev => {
   const b = ev.target.closest("button[data-wr]");
   if (b) wrPrepare(b.dataset.wr);
 });
 $("ov-x").onclick = async () => { closeOv(); await api("/api/write/cancel", {}); wrMsg("", "Cancelada: no se envió nada."); };
 $("ov-ok").onclick = async () => {
   closeOv();
+  const out = S.wrOut;
   const r = await api("/api/write/commit", { token: S.wrToken });
-  if (!r.ok) { wrMsg("error", r.j.error || "no se envió"); return; }
-  wrMsg("", "Enviando y releyendo…");
+  if (!r.ok) { wrMsg("error", r.j.error || "no se envió", out); return; }
+  wrMsg("", S.wrOp ? "En curso: sigue los pasos aquí arriba…" : "Enviando y releyendo…", out);
+  $("op-res").innerHTML = "";
   const seq = r.j.resultado ? r.j.resultado.seq : 0;
-  for (let i = 0; i < 40; i++) {
+  const t0 = Date.now();
+  S.opLoop = true;
+  try { await waitWrite(seq, t0, out); } finally { S.opLoop = false; }
+};
+async function waitWrite(seq, t0, out) {
+  // una prueba de lazo o un ajuste tarda (y con el multímetro espera cada lectura): se sigue
+  // preguntando mientras la placa diga que está ocupada
+  while (Date.now() - t0 < 15 * 60000) {
     await sleep(400);
     const g = await api("/api/write");
-    const R = g.ok && g.j.resultado;
+    if (!g.ok) continue;
+    renderOp(g.j);
+    const R = g.j.resultado;
     if (R && R.seq === seq && R.terminada) {
-      wrMsg(R.ok ? (R.clase === "aviso" ? "aviso" : "ok") : "error", R.texto);
+      wrMsg(R.ok ? (R.clase === "aviso" ? "aviso" : "ok") : "error", R.texto, out);
+      renderOpResult(R);
+      $("op").hidden = true;
       S.devTry = 0; S.dev = null; $("wr").dataset.dir = "";    // releer los datos del equipo
       return;
     }
+    if (!["operando", "enviando", "releyendo"].includes(g.j.estado) && Date.now() - t0 > 20000) break;
   }
-  wrMsg("error", "No llegó el resultado: revisa 'Mensajes de la placa'.");
+  wrMsg("error", "No llegó el resultado: revisa 'Mensajes de la placa'.", out);
+}
+
+// ------------------------------------------------ corriente fija, prueba de lazo, ajuste (S5b)
+function renderFixed(W) {
+  const F = W.fija, op = !!W.operando;
+  // si la página se recargó a mitad de una prueba o un ajuste, el panel se sigue llenando aquí
+  if (op && !S.opLoop) api("/api/write").then(g => { if (g.ok) renderOp(g.j); });
+  if (!op && !S.opLoop) $("op").hidden = true;
+  $("fija").hidden = !F && !op;
+  document.body.classList.toggle("fijo", !!F || op);
+  if (F) {
+    $("fija-t").textContent = `${F.tag || "dir " + F.dir} EN CORRIENTE FIJA ${fmt(F.ma, 3)} mA`;
+    $("fija-s").textContent = F.saliendo ? "saliendo de corriente fija…" : "El DCS ve este valor.";
+  } else if (op) {
+    $("fija-t").textContent = "PRUEBA DE LAZO / AJUSTE EN CURSO";
+    $("fija-s").textContent = "";
+  }
+  $("b-fija-x").textContent = op ? "INTERRUMPIR (sale de corriente fija)" : "SALIR DE CORRIENTE FIJA";
+}
+function renderOp(W) {
+  const O = W.operacion;
+  $("op").hidden = !O;
+  if (!O) { S.opAsk = false; return; }
+  const nom = O.tipo === "ajuste_ma" ? "Ajuste 4-20 mA" : "Prueba de lazo";
+  $("op-t").textContent = `${nom} en ${O.tag} · ${O.aviso || "fijado " + fmt(O.punto_ma, 3) + " mA"}`;
+  $("op-in").hidden = !O.espera_lectura;
+  if (O.espera_lectura && !S.opAsk) { S.opAsk = true; $("op-ma").value = ""; $("op-ma").focus(); }
+  if (!O.espera_lectura) S.opAsk = false;
+}
+function renderOpResult(R) {
+  let h = "";
+  if (R.campo === "prueba_lazo" && R.puntos) {
+    h = '<table class="pts"><tr><th>Fijado</th><th>Medido</th><th>Error</th></tr>' + R.puntos.map(p =>
+      `<tr><td>${fmt(p.fijado, 3)} mA</td><td>${p.ok ? fmt(p.medido, 3) + " mA" : (p.probado ? "sin medida" : "no se probó")}</td>` +
+      `<td>${p.ok ? (p.error_ma >= 0 ? "+" : "") + fmt(p.error_ma, 3) : "—"}</td></tr>`).join("") + "</table>";
+  } else if (R.campo === "ajuste_ma" && R.ajuste && R.ajuste.ok) {
+    const A = R.ajuste;
+    h = '<table class="pts"><tr><th>Punto</th><th>Antes</th><th>Después</th></tr>' +
+      `<tr><td>4 mA</td><td>${fmt(A.cero_antes, 3)}</td><td>${fmt(A.cero_despues, 3)}</td></tr>` +
+      `<tr><td>20 mA</td><td>${fmt(A.ganancia_antes, 3)}</td><td>${fmt(A.ganancia_despues, 3)}</td></tr></table>`;
+  }
+  $("op-res").innerHTML = h;
+}
+$("b-op-ma").onclick = async () => {
+  const ma = parseFloat($("op-ma").value.replace(",", "."));
+  if (!isFinite(ma)) { wrMsg("error", "Escribe la lectura en mA (p. ej. 4.012).", "s-msg"); return; }
+  const r = await api("/api/write/medido", { ma });
+  if (!r.ok) wrMsg("error", r.j.error || "no se pudo enviar la lectura", "s-msg");
+  S.opAsk = false;
 };
+async function exitFixed(motivo) {
+  const r = await api("/api/write/salir", { motivo });
+  if (!r.ok) wrMsg("error", r.j.error || "no se pudo pedir la salida", "s-msg");
+}
+$("b-op-x").onclick = () => exitFixed("interrumpido desde la pagina");
+$("b-fija-x").onclick = () => exitFixed("pedido desde la pagina");
+$("s-med").onchange = () => renderWriteLock();
+// Al ocultar o cerrar la página, la placa saca al equipo de corriente fija (CLAUDE.md §2.3)
+function leaveFixed() {
+  const W = (S.st || {}).escritura || {};
+  if ((W.fija && !W.fija.saliendo) || W.operando) {
+    try { navigator.sendBeacon("/api/write/salir", JSON.stringify({ motivo: "se oculto o cerro la pagina" })); } catch (e) {}
+  }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") leaveFixed(); });
+window.addEventListener("pagehide", leaveFixed);
 
 // ------------------------------------------------------------ ajustes y calibración (S4)
 const CAL_PASO = { midiendo_1: "midiendo el punto 1…", esperando: "", midiendo_2: "midiendo el punto 2…" };

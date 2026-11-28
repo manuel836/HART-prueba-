@@ -73,6 +73,8 @@ void Api::handle(const HttpRequest& q, HttpResponse& r) {
   }
   if (strncmp(p, "/api/", 5) != 0) { error_(r, 404, "no existe: %s", p); return; }
   const char* a = p + 5;
+  // La página sigue abierta: si pidió corriente fija y deja de preguntar, la placa sale sola
+  if (WriteService* w = app_.writer()) w->web_alive(app_.now_ms());
   JsonOut j(buf_, cap_);
   if (strcmp(a, "state") == 0) {
     if (!only(get, "GET")) return;
@@ -141,6 +143,28 @@ void Api::handle(const HttpRequest& q, HttpResponse& r) {
     if (!only(post, "POST")) return;
     WriteService* w = app_.writer();
     if (!w || !w->cancel()) { error_(r, 409, "no hay escritura pendiente"); return; }
+    j.begin_obj();
+    write_obj_(j);
+    j.end_obj();
+    finish_json_(j, r);
+  } else if (strcmp(a, "write/salir") == 0) {
+    // También lo manda la página con navigator.sendBeacon() al cerrarse u ocultarse
+    if (!only(post, "POST")) return;
+    WriteService* w = app_.writer();
+    char why[60] = "";
+    if (!body_get_text(q.body, "motivo", why, sizeof why) || !why[0]) snprintf(why, sizeof why, "pedido desde la pagina");
+    if (!w || !w->request_exit(why)) { error_(r, 409, "ningun equipo esta en corriente fija"); return; }
+    j.begin_obj();
+    write_obj_(j);
+    j.end_obj();
+    finish_json_(j, r);
+  } else if (strcmp(a, "write/medido") == 0) {
+    if (!only(post, "POST")) return;
+    WriteService* w = app_.writer();
+    float ma = 0;
+    char why[160];
+    if (!body_get_float(q.body, "ma", ma)) { error_(r, 400, "falta \"ma\" (lo que marca tu multimetro)"); return; }
+    if (!w || !w->reading(ma, why, sizeof why)) { error_(r, 409, "%s", w ? why : "esta placa no tiene la escritura conectada"); return; }
     j.begin_obj();
     write_obj_(j);
     j.end_obj();
@@ -286,17 +310,26 @@ void Api::state_(JsonOut& j) {
       .key("disponible").boolean(w != nullptr && HART_ALLOW_WRITES != 0);
   j.key("estado");
   if (w) {
-    static const char* const ST[] = {"libre", "pendiente", "enviando", "enviando", "releyendo", "listo"};
-    j.str(ST[(int)w->state()]);
+    j.str(write_state_name(w->state()));
   } else {
     j.null();
   }
   j.key("seq").integer(w ? (long)w->last().seq : 0L);
+  // S5b: para el aviso de toda la página (un transmisor en corriente fija lo ve el DCS)
+  j.key("fija");
+  if (w && w->fixed().active)
+    j.begin_obj().key("dir").integer(w->fixed().poll).key("tag").str(w->fixed().tag)
+        .key("ma").num(w->fixed().ma, 3).key("saliendo").boolean(w->exiting()).end_obj();
+  else
+    j.null();
+  j.key("operando").boolean(w && w->state() == WriteService::State::OPERATING);
   j.end_obj();
   hart_obj_(j);
+  const hart::MeasCal& mc = app_.meas().cal();
   j.key("cal").begin_obj()
       .key("activa").boolean(app_.calibrating())
       .key("seq").integer((long)app_.cal_message_seq())
+      .key("ma_de_fabrica").boolean(mc.ma_gain == 1.0f && mc.ma_offset == 0.0f)
       .end_obj();
   j.key("ajustes").begin_obj()
       .key("wifi_clave_de_fabrica").boolean(app_.settings().default_pass())
@@ -888,8 +921,7 @@ void Api::write_obj_(JsonOut& j) {
   j.key("dip").boolean(app_.write_switch_on());
   j.key("modo").str(app_.loop().powered() ? "ALIMENTAR" : "LAZO");
   if (!w) { j.key("estado").null().key("pendiente").null().key("resultado").null(); return; }
-  static const char* const ST[] = {"libre", "pendiente", "enviando", "enviando", "releyendo", "listo"};
-  j.key("estado").str(ST[(int)w->state()]);
+  j.key("estado").str(write_state_name(w->state()));
   j.key("pendiente");
   if (w->state() == WriteService::State::PENDING) {
     const WriteService::Pending& p = w->pending();
@@ -898,10 +930,39 @@ void Api::write_obj_(JsonOut& j) {
         .key("cmd").integer(p.req.cmd).key("comando").str(text_or(hart::write_command_name(p.req.cmd), "?"))
         .key("riesgo").str(risk_code(hart::write_risk(p.req.cmd)))
         .key("antes").str(p.before).key("despues").str(p.after)
-        .key("bypass").boolean(p.bypass)
+        .key("bypass").boolean(p.opt.bypass).key("experto").boolean(p.opt.expert)
         .key("token").integer(p.token)
-        .key("vence_ms").integer((long)w->pending_left_ms())
+        .key("vence_ms").integer((long)w->pending_left_ms());
+    if (p.field == WriteField::LOOP_TEST || p.field == WriteField::CURRENT_TRIM)
+      j.key("medicion").str(meas_source_name(p.opt.meas));
+    if (p.field == WriteField::LOOP_TEST) {
+      j.key("puntos").begin_arr();
+      for (uint8_t i = 0; i < p.npoints; i++) j.num(p.points[i], 3);
+      j.end_arr().key("espera_s").integer((long)(p.hold_ms / 1000u));
+    }
+    j.end_obj();
+  } else {
+    j.null();
+  }
+  // S5b: corriente fija vigente y operación en curso
+  j.key("fija");
+  const WriteService::Fixed& fx = w->fixed();
+  if (fx.active) {
+    j.begin_obj().key("dir").integer(fx.poll).key("tag").str(fx.tag).key("ma").num(fx.ma, 3)
+        .key("desde_s").integer((long)((app_.now_ms() - fx.t0) / 1000u))
+        .key("sale_en_s").integer((long)((w->fixed_idle_left_ms() + 999u) / 1000u))
+        .key("origen").str(fx.web ? "pagina" : "cli").key("saliendo").boolean(w->exiting())
         .end_obj();
+  } else {
+    j.null();
+  }
+  j.key("operacion");
+  WriteService::OpStatus op = w->op_status();
+  if (op.running) {
+    const WriteService::Result& rs = w->last();
+    j.begin_obj().key("tipo").str(write_field_name(rs.field)).key("dir").integer(rs.poll).key("tag").str(rs.tag)
+        .key("medicion").str(meas_source_name(rs.meas)).key("espera_lectura").boolean(op.waiting_reading)
+        .key("punto_ma").num(op.level_ma, 3).key("aviso").str(op.note).end_obj();
   } else {
     j.null();
   }
@@ -920,31 +981,64 @@ void Api::write_obj_(JsonOut& j) {
       .key("rc_texto").str(s.answered ? hart::write_rc_text(s.cmd, s.rc) : "")
       .key("eco_ok").boolean(s.echo_ok).key("verificado").boolean(s.verified)
       .key("antes").str(s.before).key("despues").str(s.after).key("releido").str(s.reread)
-      .key("texto").str(s.text)
-      .end_obj();
+      .key("texto").str(s.text);
+  if (s.field == WriteField::RAW) j.key("respuesta_hex").str(s.resp_hex);
+  if (s.field == WriteField::LOOP_TEST) {
+    j.key("puntos").begin_arr();
+    for (uint8_t i = 0; i < s.npoints; i++) {
+      const hart::LoopCheckPoint& pt = s.points[i];
+      bool tried = pt.set_ma >= 0.0f;
+      j.begin_obj().key("fijado").num(tried ? pt.set_ma : w->pending().points[i], 3).key("probado").boolean(tried)
+          .key("ok").boolean(pt.ok);
+      j.key("medido");
+      if (pt.ok) j.num(pt.measured_ma, 4); else j.null();
+      j.key("error_ma");
+      if (pt.ok) j.num(pt.measured_ma - pt.set_ma, 4); else j.null();
+      j.end_obj();
+    }
+    j.end_arr();
+  }
+  if (s.field == WriteField::CURRENT_TRIM) {
+    const hart::TrimResult& t = s.trim;
+    j.key("ajuste").begin_obj().key("ok").boolean(t.ok)
+        .key("cero_antes").num(t.zero_before, 4).key("cero_despues").num(t.zero_after, 4)
+        .key("ganancia_antes").num(t.gain_before, 4).key("ganancia_despues").num(t.gain_after, 4)
+        .key("error").str(t.error ? t.error : "").end_obj();
+  }
+  if (s.field == WriteField::LOOP_TEST || s.field == WriteField::CURRENT_TRIM)
+    j.key("medicion").str(meas_source_name(s.meas)).key("salio_de_corriente_fija").boolean(s.fixed_exit_ok);
+  j.end_obj();
 }
 
 void Api::write_prepare_(const HttpRequest& q, HttpResponse& r) {
   WriteService* w = app_.writer();
   if (!w) { error_(r, 409, "esta placa no tiene la escritura conectada"); return; }
   uint32_t poll = 0;
-  char campo[20] = "", valor[96] = "";
-  bool bypass = false;
+  char campo[20] = "", valor[96] = "", med[16] = "";
+  WriteOptions opt;
+  opt.web = true;
   WriteField f = WriteField::TAG;
   if (!body_get_uint(q.body, "dir", 63, poll)) { error_(r, 400, "falta \"dir\" (direccion de sondeo 0..63)"); return; }
   if (!body_get_text(q.body, "campo", campo, sizeof campo) || !write_field_parse(campo, f)) {
     error_(r, 400, "\"campo\" debe ser: tag, descriptor, fecha, mensaje, tag_largo, ensamble, rango, urv_actual, "
-           "lrv_actual, unidades, amortiguamiento, funcion o cero");
+           "lrv_actual, unidades, amortiguamiento, funcion, cero, corriente, prueba_lazo, ajuste_ma, direccion, "
+           "reset o crudo");
     return;
   }
   if (q.body && strstr(q.body, "\"valor\"") && !body_get_text(q.body, "valor", valor, sizeof valor)) {
     error_(r, 400, "\"valor\" invalido (texto de hasta 95 caracteres)");
     return;
   }
-  body_get_bool(q.body, "bypass", bypass);
+  body_get_bool(q.body, "bypass", opt.bypass);
+  body_get_bool(q.body, "experto", opt.expert);
+  if (body_get_text(q.body, "medicion", med, sizeof med)) {
+    if (str_eq(med, "placa")) opt.meas = MeasSource::BOARD;
+    else if (str_eq(med, "multimetro")) opt.meas = MeasSource::METER;
+    else if (!str_eq(med, "auto")) { error_(r, 400, "\"medicion\" debe ser auto, placa o multimetro"); return; }
+  }
   hart::GuardResult g;
   char why[240];
-  if (!w->prepare((uint8_t)poll, f, valor, bypass, g, why, sizeof why)) {
+  if (!w->prepare((uint8_t)poll, f, valor, opt, g, why, sizeof why)) {
     JsonOut j(buf_, cap_);
     j.begin_obj().key("error").str(why).key("codigo").str(guard_code(g)).end_obj();
     finish_json_(j, r, g == hart::GuardResult::BAD_ARGUMENT ? 400 : 409);
