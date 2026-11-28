@@ -9,7 +9,7 @@ namespace app {
 class Cli {
 public:
   typedef void (*Handler)(void* ctx, int argc, char** argv);
-  static const int MAX_CMDS = 32;
+  static const int MAX_CMDS = 40;
   static const int MAX_ARGS = 10;
   static const int LINE_LEN = 160;
 

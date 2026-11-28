@@ -12,7 +12,9 @@
 //   * Descarta el eco de su propia trama (el ADC también nos oye transmitir).
 //   * Modo escucha: request() se niega; solo se reportan las tramas (CLAUDE.md §2.7).
 //   * SOLO LECTURAS: request() rechaza cualquier comando que no sea una lectura conocida
-//     (hart::is_read_command(), CLAUDE.md §2.1). Las escrituras tendrán su propio camino en S5, a través de
+//     (hart::is_read_command(), CLAUDE.md §2.1). Las escrituras (S5) solo las puede mandar
+//     WriteService (friend), por request_write_(), DESPUÉS de hart::check_write() y de la
+//     confirmación de hart::WriteSession; mientras tanto el maestro queda reservado. Las escrituras tendrán su propio camino en S5, a través de
 //     hart::WriteSession.
 #pragma once
 #include "../../config.h"
@@ -42,6 +44,7 @@ public:
     uint32_t requests = 0, ok = 0, ok_first_try = 0, attempts = 0, retries = 0;
     uint32_t no_response = 0, bad_frames = 0, comm_errors = 0, busy = 0, refused = 0;
     uint32_t frames_seen = 0, own_echoes = 0, other_frames = 0, burst_frames = 0;
+    uint32_t writes = 0;          // escrituras autorizadas que salieron (S5)
   };
 
   // Cada trama completa que se oye en el lazo (para el modo escucha y la bitácora).
@@ -71,6 +74,9 @@ public:
   uint8_t attempts() const { return attempt_; }
   void clear() { if (st_ == St::DONE) st_ = St::IDLE; }
 
+  // Reservado por una escritura en curso: request() y echo_test() se niegan
+  bool reserved() const { return reserved_; }
+
   void set_listener(FrameFn fn, void* ctx) { listener_ = fn; listener_ctx_ = ctx; }
   void set_listen_only(bool on);
   bool listen_only() const { return listen_only_; }
@@ -85,6 +91,15 @@ public:
   uint8_t preambles_for(const hart::Address& a) const;
 
 private:
+  // ---- Escrituras (S5): el ÚNICO camino, y solo para WriteService ----
+  friend class WriteService;
+  void reserve_(bool on) { reserved_ = on; }
+  // Una escritura YA autorizada por check_write() + WriteSession. Exige la reserva.
+  bool request_write_(const hart::Address& addr, const hart::WriteRequest& q);
+  // La relectura después de escribir (lectura de la lista blanca), con el maestro reservado
+  bool request_reserved_read_(const hart::Address& addr, uint8_t cmd);
+  bool start_(const hart::Address& a, uint8_t cmd, const uint8_t* data, uint8_t n, bool once_on_silence);
+
   enum class St : uint8_t { IDLE, WAIT_BUS, SENDING, WAIT_RESP, DONE };
   enum class Last : uint8_t { NONE, RESP_TO_US, RESP_TO_OTHER, BURST_OUR_TURN, BURST_OTHER_TURN, OTHER };
 
@@ -110,6 +125,7 @@ private:
   hart::Address addr_;
   uint8_t cmd_ = 0, data_[32] = {}, n_ = 0, attempt_ = 0;
   bool echo_only_ = false, bad_echo_ = false, once_on_silence_ = false;
+  bool reserved_ = false;
   uint8_t sent_[64] = {};
   size_t sent_len_ = 0;
   hart::Frame resp_;

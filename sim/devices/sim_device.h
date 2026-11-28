@@ -131,6 +131,8 @@ struct Device {
                put_be_float(d + 12, min_span); n = 16; break;
       case 15: d[0] = 0; d[1] = transfer_fn; d[2] = range_units; put_be_float(d + 3, urv); put_be_float(d + 7, lrv);
                put_be_float(d + 11, damping); d[15] = write_protect; d[16] = 250; d[17] = 0; n = 18; break;
+      case 16: d[0] = (uint8_t)(final_assembly >> 16); d[1] = (uint8_t)(final_assembly >> 8);
+               d[2] = (uint8_t)final_assembly; n = 3; break;
       case 20: if (hart_rev < 6) return reply(64);
                memset(d, 0, 32); memcpy(d, long_tag, strlen(long_tag)); n = 32; break;
       case 48: memcpy(d, status48, 6); n = 6;
@@ -154,7 +156,8 @@ struct Device {
                  put_be_float(d, s); n = 4; config_changed(); break; }
       case 35: {
         uint8_t u = q[0]; float hi = be_float(q + 1), lo = be_float(q + 5);
-        if (u != 12 && u != 7 && u != 6 && u != 8 && u != 237 && u != 32 && u != 33) return reply(18);
+        // acepta las unidades que ya tiene (p. ej. % en un transmisor de flujo) y algunas de presión/temperatura
+        if (u != range_units && u != 12 && u != 7 && u != 6 && u != 8 && u != 237 && u != 32 && u != 33) return reply(18);
         if (lo > sensor_hi) return reply(9);
         if (lo < sensor_lo) return reply(10);
         if (hi > sensor_hi) return reply(11);

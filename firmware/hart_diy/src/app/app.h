@@ -30,6 +30,8 @@
 
 namespace app {
 
+class WriteService;
+
 struct AppConfig {
   hart::LoopPower::Config loop;
   Meas::Config meas;
@@ -52,6 +54,8 @@ public:
   void attach_hart(HartMaster& master, HartService& service);
   // Pruebas del módem (fs, level, cap, tone, selftest); requiere attach_hart() antes.
   void attach_modem(ModemTools& tools);
+  // Escritura con candados (S5): wr / confirmar / cancelar; requiere attach_hart() antes.
+  void attach_writer(WriteService& writer);
   void tick();                     // llamar seguido (cada 1–5 ms)
 
   Cli& cli() { return cli_; }
@@ -63,6 +67,7 @@ public:
   void note_activity() { t_activity_ = clock_.now_ms(); }   // reinicia el apagado automático
   HartService* hart() { return hart_svc_; }
   ModemTools* modem() { return modem_; }
+  WriteService* writer() { return writer_; }
   const AppConfig& config() const { return cfg_; }
   uint32_t now_ms() const { return clock_.now_ms(); }
 
@@ -149,7 +154,8 @@ private:
   HartMaster* hart_master_ = nullptr;
   HartService* hart_svc_ = nullptr;
   ModemTools* modem_ = nullptr;
-  bool hart_cmds_ = false, modem_cmds_ = false;
+  WriteService* writer_ = nullptr;
+  bool hart_cmds_ = false, modem_cmds_ = false, writer_cmds_ = false;
   uint32_t t_poll_ = 0, t_activity_ = 0;
   LoopEventRecord last_ev_;
   Settings settings_;

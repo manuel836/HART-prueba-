@@ -1,0 +1,207 @@
+# S5b — Corriente fija (cmd 40) con el vigilante (CLAUDE.md §2.3): se entra con los candados
+# y la confirmación de siempre, y se sale (cmd 40 con 0 mA) con 'salir', al cerrar la página,
+# al perder la conexión con ella, tras 5 min sin uso o si se corta la alimentación. La salida
+# usa la autorización con la que se ENTRÓ: también sale con el DIP ESCRITURA ya apagado,
+# pero esa autorización no sirve para ninguna otra escritura.
+#
+# 'sim equipos' dice si el transmisor simulado está de verdad en corriente fija (FIJA x mA).
+
+== entrar, ver la corriente fija en el lazo y salir con 'salir'
+> sim escenario banco_hart7
+> sim dip escritura on
+> power on
+> sim tiempo paso 500
+> scan
+> sim espera
+> info
+> sim espera
+> wr 0 corriente 12
+? salida normal \(sigue a la PV\) -> corriente fija 12\.000 mA \(el DCS vera 50\.0 %\)
+? Riesgo: fuerza la salida o reinicia el equipo
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+? cmd 40: OK \(eco correcto\)\. .*Releido: el equipo reporta 12\.000 mA \(50\.0 % del rango\) \(coincide\)\. EN CORRIENTE FIJA: sale con 'salir' o tras 5 min sin uso
+> sim equipos
+? FIJA 12\.000 mA
+# la PV cambia y la salida no se mueve
+> sim pv 1 750
+> sim tiempo paso 500
+> sim medir
+?num patron: I=([0-9.]+) mA 12.00 12.03
+> sim api GET /api/state
+? "fija":\{"dir":0,"tag":"PT-101","ma":12\.000,"saliendo":false\}
+> salir
+? saliendo de corriente fija en dir 0 'PT-101': pedido por el usuario
+> sim tiempo paso 1500
+? fuera de corriente fija \(pedido por el usuario\): la salida vuelve a seguir a la PV
+? el equipo reporta 16\.000 mA \(75\.0 %\)
+> sim equipos
+! FIJA
+> sim medir
+?num patron: I=([0-9.]+) mA 16.00 16.08
+> salir
+? ningun equipo esta en corriente fija
+
+== con el DIP ESCRITURA apagado: ninguna otra escritura sale, pero la salida de corriente fija si
+> wr 0 corriente 8
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+> sim dip escritura off
+> sim tiempo paso 100
+> wr 0 tag OTRO
+? no se preparo .*interruptor ESCRITURA apagado \(DIP SW1\)
+> wr 0 corriente 16
+? no se preparo .*interruptor ESCRITURA apagado \(DIP SW1\)
+> sim equipos
+? FIJA 8\.000 mA.*escrituras 3
+> salir
+> sim tiempo paso 1500
+? fuera de corriente fija \(pedido por el usuario\)
+> sim equipos
+! FIJA
+? escrituras 4
+> sim dip escritura on
+> sim tiempo paso 100
+
+== cambiar el valor fijo (otra confirmacion) y la salida automatica tras 5 min sin uso
+> wr 0 corriente 4
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+> wr 0 corriente 20
+? corriente fija 4\.000 mA -> corriente fija 20\.000 mA
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+> sim equipos
+? FIJA 20\.000 mA
+> sim tiempo paso 297000
+! fuera de corriente fija
+> sim tiempo paso 3000
+? saliendo de corriente fija en dir 0 'PT-101': pasaron 5 min sin usar la corriente fija
+? fuera de corriente fija \(pasaron 5 min
+> sim equipos
+! FIJA
+
+== pedida desde la pagina: sale si la pagina deja de preguntar 10 s
+> sim api POST /api/write/prepare {"dir":0,"campo":"corriente","valor":"12"}
+?set t "token":([0-9]+)
+> sim api POST /api/write/commit {"token":${t}}
+? \[api\] 202
+> sim tiempo paso 1500
+> sim api GET /api/write
+? "fija":\{"dir":0,"tag":"PT-101","ma":12\.000,"desde_s":[0-9]+,"sale_en_s":(29[0-9]|300),"origen":"pagina","saliendo":false\}
+> sim tiempo paso 8000
+> sim api GET /api/state
+> sim tiempo paso 8000
+! saliendo de corriente fija
+> sim api GET /api/state
+> sim tiempo paso 11000
+? saliendo de corriente fija en dir 0 'PT-101': se perdio la conexion con la pagina
+? fuera de corriente fija \(se perdio la conexion con la pagina\)
+> sim equipos
+! FIJA
+
+== al cerrar u ocultar la pagina (navigator.sendBeacon -> /api/write/salir)
+> sim api POST /api/write/prepare {"dir":0,"campo":"corriente","valor":"12"}
+?set t "token":([0-9]+)
+> sim api POST /api/write/commit {"token":${t}}
+> sim tiempo paso 1500
+> sim api POST /api/write/salir {"motivo":"se cerro la pagina"}
+? \[api\] 200
+? saliendo de corriente fija en dir 0 'PT-101': se cerro la pagina
+> sim tiempo paso 1500
+? fuera de corriente fija \(se cerro la pagina\)
+> sim api POST /api/write/salir {}
+? \[api\] 409
+? ningun equipo esta en corriente fija
+
+== se corta la alimentacion que da la placa: el transmisor se apaga y vuelve sin corriente fija
+> wr 0 corriente 16
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+> power off
+> sim tiempo paso 500
+? fuera de corriente fija \(se corto la alimentacion del lazo: el transmisor se apago\)
+> power on
+> sim tiempo paso 500
+> sim equipos
+! FIJA
+
+== modo escucha: la placa no transmite, ni para salir (avisa y sale al apagar la escucha)
+> scan
+> sim espera
+> info
+> sim espera
+> wr 0 corriente 12
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+> sniff on
+> salir
+> sim tiempo paso 1500
+? ATENCION: dir 0 'PT-101' sigue en corriente fija y el modo escucha no deja transmitir: apaga la escucha \('sniff off'\)
+> sim equipos
+? FIJA 12\.000 mA
+> sniff off
+> sim tiempo paso 1500
+? fuera de corriente fija \(pedido por el usuario\)
+
+== un solo equipo en corriente fija a la vez (multidrop no la permite; banco con 2 equipos)
+> sim escenario multidrop
+> sim dip escritura on
+> power on
+> sim tiempo paso 500
+> scan 3
+> sim espera
+> info 1
+> sim espera
+> wr 1 corriente 12
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+? NO se escribio: rc 11
+! EN CORRIENTE FIJA
+> salir
+? ningun equipo esta en corriente fija
+
+== lazo vivo: pide 'bypass'; si la placa se reinicia con el equipo fijo, el bit de estado lo delata
+> sim escenario lazo_vivo
+> sim dip escritura on
+> sim tiempo paso 100
+> scan
+> sim espera
+> info
+> sim espera
+> wr 0 corriente 12
+? lazo vivo: confirma que el lazo esta en manual / bypass autorizado
+> wr 0 corriente 16 bypass
+? LAZO: bypass confirmado
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 2000
+? EN CORRIENTE FIJA
+> sim reiniciar
+> sim tiempo paso 500
+> sim equipos
+? FIJA 16\.000 mA
+> salir
+? ningun equipo esta en corriente fija
+> scan
+> sim espera
+> info
+> sim espera
+? estado: .*corriente de lazo FIJA
+> sim dip escritura on
+> sim tiempo paso 100
+> wr 0 corriente 0 bypass
+? -> salida normal: sale de corriente fija \(cmd 40 con 0 mA\)
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 2000
+? cmd 40: OK \(eco correcto\)\..*\(coincide\)
+> sim equipos
+! FIJA

@@ -37,6 +37,7 @@ incluye nada del ESP32: solo estas interfaces.
 | `Clock` | `millis()` | `millis()` | reloj virtual (tiempo real o acelerado) |
 | `KvStore` | guardar calibraciones y ajustes | NVS (`Preferences`) | archivo JSON |
 | `Console` | texto de la CLI | Serial | stdin/stdout |
+| `Worker` | (S5b) correr `run_current_trim()` / `run_loop_check()` a pasos con la App, sin correr nunca a la vez | tarea de FreeRTOS + 2 semáforos | `std::thread` que solo avanza en su turno (`tests/thread_worker.h`) |
 
 `hart::LoopPowerIO` y `hart::TrimIO` (ya existen) se implementan **encima** de estas
 interfaces, una sola vez, en `src/app/`.
@@ -172,6 +173,40 @@ Hecho en S4:
 - **Barrido.** `HartMaster::request(..., once_on_silence)`: en un barrido, una dirección
   callada se intenta una vez. 0..63 pasa de ~100 s a ~37 s (`multidrop_63`).
 
+Hecho en S5a:
+
+- **Un solo camino de escritura.** `WriteService` arma el `GuardContext` con lo real (DIP,
+  identificación con cmd 0 + 15, protección, modo del lazo, bypass) y usa
+  `hart::WriteSession`; `confirmar` vuelve a pasar `check_write()` con el contexto de ese
+  momento. El maestro queda reservado y la trama sale por `HartMaster::request_write_()`,
+  que solo `WriteService` puede llamar; `HartMaster::request()` rechaza lo que no sea una
+  lectura conocida. La lectura en vivo cede el paso sin cortar la trama en el aire.
+- **Comprobación del lado del equipo.** `sim equipos` cuenta las escrituras que le llegaron
+  a cada transmisor simulado (`escrituras N`). Así los guiones verifican que con un candado
+  cerrado no llega nada, además de que el mensaje sea el correcto.
+- `pruebas/s5_escritura.txt` cubre cada candado, TAG / descriptor / rango /
+  amortiguamiento escritos y releídos, avisos y errores del equipo, multidrop y lazo vivo.
+
+Hecho en S5b:
+
+- **Corriente fija con el vigilante.** `WriteService` lleva el equipo en corriente fija y la
+  autorización con la que entró, y sale (cmd 40 con 0 mA):
+  - con 'salir';
+  - al cerrar u ocultar la página, o si la página deja de preguntar;
+  - tras 5 min sin uso.
+  Si la placa le cortó la alimentación, lo da por salido. El transmisor simulado pierde la
+  corriente fija al quedarse sin energía, como uno real.
+- **Prueba de lazo y ajuste con las funciones del núcleo tal cual.** Corren en un
+  `hal::Worker` a pasos: la App le da el turno en su `tick()` y el trabajador se lo devuelve
+  cada vez que pide una transacción, una espera o una medición. En la PC es un hilo, pero
+  nunca corren a la vez: el resultado es determinista en tiempo virtual.
+- `pruebas/s5b_corriente.txt` y `pruebas/s5b_ajuste.txt`:
+  - el ajuste deja 4.000 y 20.000 mA ± 0.002 en el patrón;
+  - se interrumpe con 'salir', con el DIP o al perder la página, y el equipo siempre sale de
+    corriente fija;
+  - la prueba de lazo con la placa y con el multímetro;
+  - el modo experto.
+
 ### 3.7 Demo en el navegador (WebAssembly + GitHub Pages)
 
 La aplicación y la placa virtual se compilan con Emscripten a WebAssembly; en modo demo
@@ -182,16 +217,18 @@ GitHub Actions publica la demo en GitHub Pages: cualquiera la abre desde el tel�
 ## 4. Pruebas
 
 - **Unitarias** (`tests/`): 150 del núcleo, `app_tests`, `master_tests` (`HartMaster`,
-  `HartService`, pruebas del módem) y `api_tests` (`Api`, `JsonOut`, bitácoras). Se agregan
-  para `Settings` y las partes portables de los drivers.
+  `HartService`, pruebas del módem) y `api_tests` (`Api`, `JsonOut`, bitácoras, `Settings`,
+  escritura con candados). Se agregan para las partes portables de los drivers.
 - **Guiones de escenario** (`sim/pruebas/*.txt`): comandos y la salida esperada
   (expresiones regulares), en tiempo acelerado. Cada prueba de aceptación de hardware de
   `docs/PLAN.md` tiene su gemela en simulación, así en la Ruta B solo queda verificar lo
   eléctrico y lo analógico.
 - **API**: `sim/pruebas/s3_api.txt` (tiempo virtual) y peticiones HTTP contra
-  `placa_virtual --web` en el CI (`make -C sim web-test`).
+  `placa_virtual --web` en el CI (`make -C sim web-test`, también una escritura completa y la
+  salida de corriente fija como la manda `navigator.sendBeacon`).
 - **UI**: `tools/capturas_web.js` toma capturas de la página con Chromium sin pantalla, en
-  tamaño de teléfono, para revisar los PR (`docs/img/s3_*.png`).
+  tamaño de teléfono, para revisar los PR (`docs/img/s3_*.png`, `s4_*`, `s5_*`, `s5b_*`). Falla si
+  la página se sale por la derecha (en un teléfono, eso deja cortados los diálogos).
 - **CI**: `make -C tests test`, `make -C sim test`, compilación para ESP32 y, si existe,
   la demo WebAssembly.
 

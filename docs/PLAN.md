@@ -138,6 +138,45 @@ Integración de lo que ya está probado (`hart_write`, `hart_write_guard`, `hart
 - Ajuste 4-20 mA contra el DAC simulado con error: 4.000 y 20.000 mA ± 0.002 mA y el
   equipo fuera de corriente fija al terminar, también si se interrumpe a la mitad.
 
+S5 va en dos partes:
+
+- **S5a**: escritura de identificación y rango con todos los candados.
+- **S5b**: prueba de lazo, ajuste 4-20 mA, corriente fija y modo experto.
+
+Hecho en S5a:
+- **Candados.** Con el DIP ESCRITURA en OFF, sin identificar, con el equipo protegido, con el
+  código vencido, con el de otro equipo, si apagan el DIP entre preparar y confirmar, y en
+  `lazo_vivo` sin bypass, no sale ninguna escritura. Lo comprueban:
+  - el contador `escrituras 0` del transmisor simulado;
+  - la escucha (`/api/sniff`);
+  - `tests/test_api.cpp`, trama por trama.
+- **Escritura y relectura.** TAG, descriptor, rango y amortiguamiento se escriben y se releen
+  iguales; el mensaje y la fecha también.
+- **Respuestas del equipo.** Se muestran como corresponde:
+  - aviso 8 (ajustado): se muestra el valor que quedó;
+  - error 10 (fuera de límites) y 16 (bloqueado);
+  - ocupado;
+  - sin respuesta (de todos modos intenta releer).
+- **Pruebas:** `tests/test_api.cpp` (227), `sim/pruebas/s5_escritura.txt` (72) y la
+  escritura por HTTP en `make -C sim web-test`.
+
+Hecho en S5b:
+- **Ajuste 4-20 mA.** Contra el DAC simulado con error (4.007 / 20.008 mA antes), con la placa
+  calibrada: 4.000 y 20.000 mA ± 0.002 en el patrón. Con el multímetro tecleado en un lazo
+  vivo (con bypass), igual.
+- **Siempre sale de corriente fija.** El equipo sale al terminar y también si se interrumpe:
+  con 'salir', con el DIP apagado a la mitad (no sale ningún cmd 45/46 más), al perder la
+  página o porque nadie teclea la lectura en 5 min.
+- **Corriente fija.** Sale con 'salir', al cerrar u ocultar la página, al perder la conexión,
+  tras 5 min sin uso o si se corta la alimentación. Sale aunque hayan apagado el DIP, con la
+  autorización de la entrada (lo decidió el usuario); esa autorización no sirve para nada más.
+- **Modo experto.** Dirección de sondeo, reset y comandos crudos (específicos 128..253, con
+  confirmación). Lo decidió el usuario.
+- **Pruebas:**
+  - `tests/test_api.cpp` (273, con el trabajador a pasos);
+  - `sim/pruebas/s5b_corriente.txt` (63) y `s5b_ajuste.txt` (98);
+  - la corriente fija por HTTP en `make -C sim web-test`.
+
 ## S6 — Drivers del ESP32 (compilados, sin placa)
 
 1. `hart_phy_esp32` (ADC continuo de IDF en GPIO34 a 38 400 Hz, tarea en el core 1;

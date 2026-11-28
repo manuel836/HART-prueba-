@@ -65,6 +65,23 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
   largo), transacciones completas maestro↔transmisor simulado, constructores y códigos de
   respuesta de escritura, candados de escritura, ajuste 4-20 mA asistido contra un DAC
   simulado con error, y enclavamientos de la alimentación de lazo.
+- ✅ Escritura con candados (S5a): desde la página ("Escribir en el equipo") y por la CLI
+  (`wr` → `confirmar <código>`) se escriben TAG, descriptor, fecha, mensaje, TAG largo,
+  ensamble, rango, unidades, amortiguamiento, función, cero y LRV/URV = proceso.
+  - Cada escritura muestra antes → después y el riesgo, y pide confirmación antes de 30 s.
+  - Después se relee y se muestra lo que quedó en el equipo.
+  - No sale nada con el DIP ESCRITURA apagado, sin identificar el equipo, si está
+    protegido, con un código vencido o de otro equipo, ni en un lazo vivo sin confirmar
+    "lazo en manual / bypass". En la simulación lo comprueba el propio transmisor, que
+    cuenta las escrituras que le llegan.
+- ✅ Salida 4-20 mA y modo experto (S5b):
+  - **Corriente fija** (`wr 0 corriente 12`): una barra roja en la página para salir. La placa
+    sale sola al cerrar u ocultar la página, al perder la conexión o tras 5 min sin uso.
+  - **Prueba de lazo** y **ajuste 4-20 mA** (cmd 45/46): miden con la placa o con tu
+    multímetro (la placa te pide cada lectura). Con la placa calibrada, el ajuste deja 4.000
+    y 20.000 mA ± 0.002 mA. El equipo sale de corriente fija al terminar, y también si se
+    interrumpe a la mitad.
+  - **Modo experto**: dirección de sondeo, reinicio y comandos del fabricante en hexadecimal.
 - ✅ Ajustes y calibración (S4): `set` y la sección "Ajustes" de la página guardan en NVS
   (en la PC, en el archivo de `--kv`):
   - la amplitud de TX, el centro del DAC y los umbrales de portadora;
@@ -84,7 +101,7 @@ Costo aproximado: **~700 MXN** con todo y ESP32 (ver la BOM).
   Los ajustes sobreviven a reiniciar `placa_virtual`; `make -C sim persistencia` lo prueba
   con dos procesos.
 - ✅ Interfaz web y API (S3): la página del teléfono (modo oscuro, letras y botones grandes,
-  28 KB sin CDNs) y una API JSON portable, la misma para el ESP32 y la placa virtual. Desde
+  ~50 KB sin CDNs) y una API JSON portable, la misma para el ESP32 y la placa virtual. Desde
   la página se cambia de modo con el enclavamiento visible, se escanea, se ve la PV en vivo
   (~2.1 veces/s) con la barra 4-20 mA y una gráfica de 2 min, se escucha el lazo y se
   exporta el inventario a JSON y CSV. 115 pruebas de la API en PC, 79 en
@@ -128,7 +145,7 @@ pieza. Después se arma el hardware ([`docs/guia_fisica.md`](docs/guia_fisica.md
 | S2. Canal HART virtual (modo bytes y analógico) y maestro HART | ✅ |
 | S3. Interfaz web y API | ✅ |
 | S4. Ajustes y calibración | ✅ |
-| S5. Escritura, prueba de lazo y ajuste 4-20 mA | ⏳ |
+| S5. Escritura, prueba de lazo y ajuste 4-20 mA | ✅ |
 | S6. Drivers del ESP32 (compilados) | ⏳ |
 | S7. Demo en el navegador (opcional) | ⏳ |
 
