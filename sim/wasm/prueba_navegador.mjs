@@ -97,6 +97,14 @@ async function probar(nombre) {
   await page.evaluate(() => { document.querySelector(".demo details").open = true; });
   await page.click("#dm-dip-on");
   check(/ESCRITURA en ON/.test(await page.textContent("#dm-out")), "el panel pone el DIP ESCRITURA en ON");
+  // la placa lo toma tras el antirrebote (WriteSwitch, 50 ms sostenidos): como una persona, se
+  // espera a que la página lo vea en /api/state antes de escribir
+  let dip = false;
+  for (let i = 0; i < 30 && !dip; i++) {
+    dip = (await estado()).escritura.dip === true;
+    if (!dip) await sleep(100);
+  }
+  check(dip, "la placa ve el DIP en ON (después del antirrebote)");
   await page.evaluate(() => { document.getElementById("wr").open = true; });
   await page.fill("#w-tag", "PT-777");
   const noTag = await escribir('button[data-wr="tag"]', "wr-msg");
