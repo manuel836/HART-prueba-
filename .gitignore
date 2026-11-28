@@ -15,3 +15,5 @@ sim/build/
 tests/api_tests
 tests/drv_tests
 sim/*.o
+node_modules/
+capturas_demo/

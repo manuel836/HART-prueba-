@@ -75,6 +75,30 @@
     });
   } catch (e) {}
 
+  // Exportar el inventario (JSON/CSV) no usa fetch(): la página hace clic en un
+  // <a href="/api/export?..." download>, que en GitHub Pages iría a la red (404). Aquí se arma
+  // el archivo con la API de la placa virtual y se descarga desde la memoria (Blob).
+  document.addEventListener("click", (ev) => {
+    const a = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+    const objetivo = a ? rutaApi(a.getAttribute("href")) : null;
+    if (!objetivo) return;
+    ev.preventDefault();
+    const descargar = () => {
+      const r = llamar("GET", objetivo, "");
+      if (r.st !== 200) return;
+      const url = URL.createObjectURL(new Blob([r.bytes], { type: r.tipo || "application/octet-stream" }));
+      const b = document.createElement("a");
+      b.href = url;
+      b.download = a.getAttribute("download") || r.archivo || "descarga";
+      document.body.appendChild(b);
+      b.click();
+      b.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    };
+    if (M) descargar();
+    else ready.then(descargar);
+  }, true);
+
   function cli(linea) {
     return M ? M.ccall("demo_cli", "string", ["string"], [linea]) : "";
   }

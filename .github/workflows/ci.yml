@@ -76,10 +76,23 @@ jobs:
         run: |
           source ./emsdk/emsdk_env.sh
           make -C sim wasm
+          ls -l sim/build/demo
       - name: Prueba la demo con Node (escenarios, API, escritura, la fibra, velocidad)
         run: |
           source ./emsdk/emsdk_env.sh
           node sim/wasm/prueba_demo.mjs sim/build/demo
+      - name: Prueba la demo en el navegador tamaño iPhone (WebKit = motor de Safari, y Chromium)
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps webkit chromium
+          node sim/wasm/prueba_navegador.mjs sim/build/demo capturas_demo webkit,chromium
+      - name: Capturas de la demo (artefacto)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas-demo
+          path: capturas_demo
+          if-no-files-found: ignore
       - name: Paquete para GitHub Pages
         uses: actions/upload-pages-artifact@v3
         with:
