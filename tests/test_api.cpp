@@ -15,6 +15,7 @@
 #include "../sim/devices/sim_device.h"
 #include "fake_bus.h"
 #include "fakes_hal.h"
+#include "thread_worker.h"
 
 static int g_ok = 0, g_fail = 0;
 #define CHECK(c) do { if (c) g_ok++; else { g_fail++; std::printf("  FALLA %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -108,6 +109,7 @@ struct Rig {
   app::DeviceCache cache;
   app::HartService svc{master, cache, con};
   app::ModemTools modem{master, bus, con};
+  ThreadWorker worker;
   app::WriteService writer{app, master, svc, cache, con};
   std::vector<char> buf;
   app::Api api;
@@ -123,6 +125,7 @@ struct Rig {
       app.attach_hart(master, svc);
       app.attach_modem(modem);
       app.attach_writer(writer);
+      writer.attach_worker(worker);
       svc.set_frame_log(&tramas);
       bus.responder = [this](const hart::Frame& f) {
         if (!device_on) return Bytes();
@@ -209,6 +212,32 @@ struct Rig {
     if (k.status != 202) return k;
     for (int i = 0; i < 6000 && writer.busy(); i++) run(1);
     return call("GET", "/api/write");
+  }
+  // prepare (cuerpo JSON completo) + commit; devuelve la respuesta del commit (o del prepare si falló)
+  R start(const char* prepare_body) {
+    R p = call("POST", "/api/write/prepare", prepare_body);
+    if (p.status != 200) return p;
+    size_t a = p.body.find("\"token\":");
+    char c[40];
+    std::snprintf(c, sizeof c, "{\"token\":%d}", std::atoi(p.body.c_str() + a + 8));
+    return call("POST", "/api/write/commit", c);
+  }
+  // Mientras la prueba de lazo o el ajuste corren con 'multimetro', contesta cada lectura con
+  // lo que marcaría un patrón en serie (la salida real del transmisor simulado)
+  int answer_readings(int max_ms = 200000) {
+    int n = 0;
+    for (int i = 0; i < max_ms && writer.busy(); i++) {
+      run(1);
+      if (writer.op_status().waiting_reading) {
+        char b[60];
+        std::snprintf(b, sizeof b, "{\"ma\":%.4f}", dev.actual_ma());
+        if (call("POST", "/api/write/medido", b).status == 200) n++;
+      }
+    }
+    return n;
+  }
+  void run_until(bool (*cond)(Rig&), int max_ms = 20000) {
+    for (int i = 0; i < max_ms && !cond(*this); i++) run(1);
   }
   int sent_cmd(uint8_t cmd, size_t from = 0) const {
     int n = 0;
@@ -905,7 +934,186 @@ static void test_write_with_live_and_ops() {
   CHECK(!r.master.reserved() && std::string(r.dev.tag) == "PT-202");
 }
 
+// ------------------------------------------------------------ S5b: salida 4-20 mA y experto
+static bool waiting_reading(Rig& r) { return r.writer.op_status().waiting_reading; }
+static bool writer_idle(Rig& r) { return !r.writer.busy() && !r.writer.exiting(); }
+
+static void test_fixed_current() {
+  std::printf("== Corriente fija: entra, la pagina se pierde -> sale; con el DIP apagado solo sale la salida\n");
+  Rig r;
+  r.ready();
+  Rig::R w = r.write("corriente", "12");
+  CHECK(has(w.body, "\"ok\":true") && has(w.body, "\"fija\":{\"dir\":0,\"tag\":\"PT-101\",\"ma\":12.000"));
+  CHECK(has(w.body, "\"origen\":\"pagina\"") && r.dev.fixed && r.dev.fixed_level == 12.0f);
+  r.run(5000);
+  r.call("GET", "/api/state");                       // la página sigue preguntando
+  r.run(5000);
+  r.call("GET", "/api/state");
+  CHECK(r.dev.fixed && r.writer.fixed().active);
+  r.run(11000);                                      // 11 s sin preguntar
+  CHECK(!r.dev.fixed && !r.writer.fixed().active);
+  CHECK(has(r.out.out, "saliendo de corriente fija en dir 0 'PT-101': se perdio la conexion con la pagina"));
+  // DIP apagado con el equipo fijo: otra escritura no sale; la salida de corriente fija sí
+  w = r.write("corriente", "8");
+  CHECK(r.dev.fixed && r.dev.fixed_level == 8.0f);
+  r.dip(false);
+  size_t k = r.bus.sent.size();
+  Rig::R t = r.write("tag", "OTRO");
+  CHECK(t.status == 409 && has(t.body, "SWITCH_OFF") && r.writes_sent(k) == 0);
+  Rig::R x = r.call("POST", "/api/write/salir", "{\"motivo\":\"prueba\"}");
+  CHECK(x.status == 200);
+  r.run_until(writer_idle, 3000);
+  CHECK(!r.dev.fixed && r.writes_sent(k) == 1 && r.sent_cmd(40, k) == 1);
+  CHECK(r.call("POST", "/api/write/salir", "{}").status == 409);
+}
+
+static void test_trim_and_loop_meter() {
+  std::printf("== Ajuste 4-20 mA y prueba de lazo con el multimetro (run_current_trim / run_loop_check)\n");
+  Rig r;
+  r.ready();
+  r.dev.dac_a = 1.004f;                              // salida con error de ganancia y de cero
+  r.dev.dac_b = 0.020f;
+  size_t k = r.bus.sent.size();
+  Rig::R c = r.start("{\"dir\":0,\"campo\":\"ajuste_ma\",\"medicion\":\"multimetro\"}");
+  CHECK(c.status == 202 && has(c.body, "\"estado\":\"operando\""));
+  CHECK(has(r.call("GET", "/api/state").body, "\"operando\":true"));
+  int n = r.answer_readings();
+  CHECK(n >= 5);
+  Rig::R g = r.call("GET", "/api/write");
+  CHECK(has(g.body, "\"ajuste\":{\"ok\":true") && has(g.body, "\"salio_de_corriente_fija\":true"));
+  CHECK(!r.dev.fixed && r.sent_cmd(45, k) >= 1 && r.sent_cmd(46, k) >= 1);
+  // solo 40, 45 y 46: nada más salió
+  CHECK(r.writes_sent(k) == r.sent_cmd(40, k) + r.sent_cmd(45, k) + r.sent_cmd(46, k));
+  r.dev.fixed = true;
+  r.dev.fixed_level = 4.0f;
+  float a4 = r.dev.actual_ma();
+  r.dev.fixed_level = 20.0f;
+  float a20 = r.dev.actual_ma();
+  r.dev.fixed = false;
+  CHECK(std::fabs(a4 - 4.0f) <= 0.002f && std::fabs(a20 - 20.0f) <= 0.002f);
+  // prueba de lazo: cada punto con lo que marca el patrón
+  c = r.start("{\"dir\":0,\"campo\":\"prueba_lazo\",\"valor\":\"4 12 20 espera 1\",\"medicion\":\"multimetro\"}");
+  CHECK(c.status == 202);
+  CHECK(r.answer_readings() == 3);
+  g = r.call("GET", "/api/write");
+  CHECK(has(g.body, "\"puntos\":[{\"fijado\":4.000,\"probado\":true,\"ok\":true"));
+  CHECK(has(g.body, "{\"fijado\":20.000,\"probado\":true,\"ok\":true") && !r.dev.fixed);
+}
+
+static void test_ops_interrupted() {
+  std::printf("== Interrumpidas a la mitad: 'salir', DIP apagado y el firmware que se destruye\n");
+  {
+    Rig r;
+    r.ready();
+    size_t k = r.bus.sent.size();
+    r.start("{\"dir\":0,\"campo\":\"ajuste_ma\",\"medicion\":\"multimetro\"}");
+    r.run_until(waiting_reading);
+    CHECK(r.dev.fixed && r.writer.op_status().level_ma == 4.0f);
+    CHECK(r.call("POST", "/api/write/salir", "{\"motivo\":\"interrumpido\"}").status == 200);
+    r.run_until(writer_idle);
+    Rig::R g = r.call("GET", "/api/write");
+    CHECK(has(g.body, "Ajuste 4-20 mA NO terminado") && has(g.body, "(interrumpido). Salio de corriente fija"));
+    CHECK(!r.dev.fixed && r.sent_cmd(45, k) == 0 && r.sent_cmd(46, k) == 0);
+  }
+  {
+    // DIP apagado tras la primera lectura: el cmd 45 ya no sale; la salida (cmd 40 con 0) sí
+    Rig r;
+    r.ready();
+    r.dev.dac_b = 0.030f;
+    size_t k = r.bus.sent.size();
+    r.start("{\"dir\":0,\"campo\":\"ajuste_ma\",\"medicion\":\"multimetro\"}");
+    r.run_until(waiting_reading);
+    r.dip(false);
+    char b[60];
+    std::snprintf(b, sizeof b, "{\"ma\":%.4f}", r.dev.actual_ma());
+    r.call("POST", "/api/write/medido", b);
+    r.answer_readings();
+    Rig::R g = r.call("GET", "/api/write");
+    CHECK(has(g.body, "interruptor ESCRITURA apagado") && has(g.body, "Salio de corriente fija"));
+    CHECK(!r.dev.fixed && r.sent_cmd(45, k) == 0 && r.sent_cmd(46, k) == 0 && r.sent_cmd(40, k) == 2);
+  }
+  {
+    // la placa virtual cambia de escenario a mitad del ajuste: no se cuelga
+    Rig* r = new Rig;
+    r->ready();
+    r->start("{\"dir\":0,\"campo\":\"ajuste_ma\",\"medicion\":\"multimetro\"}");
+    r->run_until(waiting_reading);
+    CHECK(r->worker.running());
+    delete r;
+    CHECK(true);
+  }
+}
+
+static void test_expert() {
+  std::printf("== Modo experto: crudo (cmd 130), direccion de sondeo (cmd 6)\n");
+  Rig r;
+  r.ready();
+  size_t k = r.bus.sent.size();
+  Rig::R p = r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"crudo\",\"valor\":\"130 01 0A\"}");
+  CHECK(p.status == 409 && has(p.body, "NEEDS_EXPERT") && r.writes_sent(k) == 0);
+  p = r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"crudo\",\"valor\":\"40 00000000\",\"experto\":true}");
+  CHECK(p.status == 400 && has(p.body, "usa el campo 'corriente"));
+  p = r.call("POST", "/api/write/prepare", "{\"dir\":0,\"campo\":\"crudo\",\"valor\":\"3\",\"experto\":true}");
+  CHECK(p.status == 400 && has(p.body, "es una lectura"));
+  Rig::R c = r.start("{\"dir\":0,\"campo\":\"crudo\",\"valor\":\"130 01 0A\",\"experto\":true}");
+  CHECK(c.status == 202);
+  r.run_until(writer_idle, 6000);
+  Rig::R g = r.call("GET", "/api/write");
+  CHECK(has(g.body, "\"cmd\":130") && has(g.body, "\"rc\":64") && has(g.body, "\"respuesta_hex\":"));
+  CHECK(r.sent_cmd(130, k) == 1 && r.writes_sent(k) == 1);
+  c = r.start("{\"dir\":0,\"campo\":\"direccion\",\"valor\":\"3\",\"experto\":true}");
+  CHECK(c.status == 202);
+  r.run_until(writer_idle, 6000);
+  g = r.call("GET", "/api/write");
+  CHECK(has(g.body, "\"ok\":true") && has(g.body, "Ahora contesta en la direccion 3") && r.dev.poll == 3);
+  CHECK(r.cache.get(3) != nullptr && r.cache.get(0) == nullptr);
+}
+
+// ------------------------------------------------------------ trabajador a pasos (S5b)
+struct StepJob {
+  ThreadWorker* w = nullptr;
+  std::vector<int> trace;     // quién avanzó y en qué orden
+  int steps = 3;
+  bool stop = false;
+};
+static void step_job(void* ctx) {
+  StepJob& j = *static_cast<StepJob*>(ctx);
+  for (int i = 0; i < j.steps && !j.stop; i++) {
+    j.trace.push_back(100 + i);   // el trabajador
+    j.w->yield();
+  }
+  j.trace.push_back(999);         // terminó
+}
+static void test_worker() {
+  std::printf("== Trabajador a pasos: nunca corre a la vez que la App\n");
+  ThreadWorker w;
+  StepJob j;
+  j.w = &w;
+  CHECK(!w.running() && w.start(step_job, &j) && w.running());
+  CHECK(!w.start(step_job, &j));                 // uno a la vez
+  CHECK(j.trace.empty());                        // no corre nada hasta resume()
+  for (int k = 0; k < 10 && w.running(); k++) {
+    j.trace.push_back(k);                        // la App
+    w.resume();
+  }
+  CHECK(!w.running());
+  CHECK((j.trace == std::vector<int>{0, 100, 1, 101, 2, 102, 3, 999}));
+  // Cancelar a la mitad: la función ve la bandera en su siguiente paso y termina sola
+  StepJob c;
+  c.w = &w;
+  c.steps = 100;
+  CHECK(w.start(step_job, &c));
+  w.resume();
+  w.resume();
+  c.stop = true;
+  w.resume();
+  CHECK(!w.running() && (c.trace == std::vector<int>{100, 101, 999}));
+  w.resume();                                    // sin trabajo: no hace nada
+  CHECK(w.resumes() == 7);
+}
+
 int main() {
+  test_worker();
   test_json_out();
   test_args();
   test_line_log();
@@ -925,6 +1133,10 @@ int main() {
   test_write_fields();
   test_write_answers();
   test_write_with_live_and_ops();
+  test_fixed_current();
+  test_trim_and_loop_meter();
+  test_ops_interrupted();
+  test_expert();
   std::printf("\nRESULTADO (api): %d verificaciones OK, %d fallas\n", g_ok, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

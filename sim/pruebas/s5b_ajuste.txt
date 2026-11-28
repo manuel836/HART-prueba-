@@ -1,0 +1,257 @@
+# S5b — Ajuste 4-20 mA y prueba de lazo (hart::run_current_trim / run_loop_check TAL CUAL, en
+# el trabajador a pasos) y modo experto. Aceptación (docs/PLAN.md, gemelo de H5): ajuste
+# contra el DAC simulado con error -> 4.000 y 20.000 mA ± 0.002 mA medidos con el patrón, y el
+# equipo fuera de corriente fija al terminar, también si se interrumpe a la mitad.
+#
+# 'sim medir' es el multímetro patrón en serie; 'sim equipos' dice si el transmisor quedó FIJA.
+
+== antes: la salida del transmisor tiene error de cero y de ganancia
+> sim escenario banco_hart7
+> sim dip escritura on
+> power on
+> sim tiempo paso 500
+> scan
+> sim espera
+> info
+> sim espera
+> wr 0 corriente 4
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+> sim medir
+?num patron: I=([0-9.]+) mA 4.005 4.010
+> salir
+> sim tiempo paso 1500
+
+== la medicion de la placa se calibra primero (S4), contra el patron
+> sim tx 4
+> sim tiempo paso 500
+> sim api POST /api/cal {"accion":"iniciar","tipo":"ma","ref1":4.000,"ref2":20.000}
+> sim tiempo paso 600
+> sim tx 20
+> sim tiempo paso 500
+> sim api POST /api/cal {"accion":"siguiente"}
+> sim tiempo paso 600
+? \[cal\] calibracion de mA guardada
+> sim pv 1 500
+> sim tiempo paso 800
+
+== ajuste 4-20 mA con la placa: 4.000 y 20.000 mA +- 0.002 en el patron
+> wr 0 ajuste_ma
+? ajuste 4-20 mA \(cmd 40, 45 y 46\): cero y ganancia de la salida como estan -> ajuste 4-20 mA: fija 4 y 20 mA y corrige \(cmd 45/46\) con lo que mide la placa, tolerancia 0\.002 mA
+! SIN CALIBRAR
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+? confirmada: ajuste 4-20 mA en dir 0 'PT-101' \(medicion: placa\)
+> sim tiempo paso 3000
+> sim equipos
+? FIJA 4\.000 mA
+> sim api GET /api/write
+? "estado":"operando"
+? "operacion":\{"tipo":"ajuste_ma","dir":0,"tag":"PT-101","medicion":"placa","espera_lectura":false,"punto_ma":4\.000
+> sim tiempo paso 40000
+? \[ajuste\] Ajuste 4-20 mA: fijando 20 mA
+? fuera de corriente fija \(fin del ajuste\)
+?num Ajuste 4-20 mA OK: 4 mA media 4\.0[0-9]+ -> ([0-9.]+) mA 3.998 4.002
+?num ; 20 mA media 20\.0[0-9]+ -> ([0-9.]+) mA 19.998 20.002
+? Salio de corriente fija
+> sim equipos
+! FIJA
+> sim api GET /api/write
+? "ajuste":\{"ok":true
+? "medicion":"placa","salio_de_corriente_fija":true
+# con el patron: fija 4 y 20 mA y mide
+> wr 0 corriente 4
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+> sim medir
+?num patron: I=([0-9.]+) mA 3.998 4.002
+> wr 0 corriente 20
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+> sim medir
+?num patron: I=([0-9.]+) mA 19.998 20.002
+> salir
+> sim tiempo paso 1500
+> sim equipos
+! FIJA
+
+== prueba de lazo con la placa: 5 puntos, cada uno con su error
+> wr 0 prueba_lazo espera 2
+? prueba de lazo 4 -> 8 -> 12 -> 16 -> 20 mA, 2 s en cada punto, medida con la placa
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 20000
+? \[prueba\] dir 0 en 8\.000 mA fijos
+? fuera de corriente fija \(fin de la prueba de lazo\)
+? Prueba de lazo: 4\.000 -> 4\.00[0-2] mA \([-+]0\.00[0-2]\); 8\.000 -> 8\.00[0-2] mA .*20\.000 -> 20\.00[0-2] mA \([-+]0\.00[0-2]\)\. Salio de corriente fija
+> sim api GET /api/write
+?num "puntos":\[\{"fijado":4\.000,"probado":true,"ok":true,"medido":([0-9.]+) 3.998 4.002
+> sim equipos
+! FIJA
+
+== interrumpida a la mitad (se apaga el DIP): no sale nada mas y el equipo sale de corriente fija
+> wr 0 ajuste_ma
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 2500
+> sim equipos
+? FIJA [0-9.]+ mA
+> sim dip escritura off
+> sim tiempo paso 20000
+? no se envio el cmd 4[056]: interruptor ESCRITURA apagado \(DIP SW1\)
+? se interrumpe el ajuste: interruptor ESCRITURA apagado
+? fuera de corriente fija \(fin del ajuste\)
+? Ajuste 4-20 mA NO terminado: .*\(interruptor ESCRITURA apagado \(DIP SW1\)\)\. Salio de corriente fija
+> sim equipos
+! FIJA
+> sim dip escritura on
+> sim tiempo paso 100
+
+== prueba de lazo desde la pagina: si la pagina se pierde, se interrumpe y sale
+> sim api POST /api/write/prepare {"dir":0,"campo":"prueba_lazo","valor":"4 12 20 espera 30"}
+? "medicion":"placa","puntos":\[4\.000,12\.000,20\.000\],"espera_s":30
+?set t "token":([0-9]+)
+> sim api POST /api/write/commit {"token":${t}}
+? \[api\] 202
+> sim tiempo paso 3000
+> sim api GET /api/state
+? "operando":true
+> sim tiempo paso 12000
+? se interrumpe la prueba de lazo: se perdio la conexion con la pagina
+? fuera de corriente fija \(fin de la prueba de lazo\)
+? Prueba de lazo: 4\.000 -> sin medida; 12\.000 -> sin medida; 20\.000 -> no se probo\. NO se completo \(se perdio la conexion con la pagina\)\. Salio de corriente fija
+> sim equipos
+! FIJA
+
+== ajuste con el multimetro en un lazo vivo (bypass): el tecnico teclea lo que marca el patron
+> sim escenario lazo_vivo
+> sim dip escritura on
+> sim tiempo paso 100
+> scan
+> sim espera
+> info
+> sim espera
+> wr 0 ajuste_ma
+? lazo vivo: confirma que el lazo esta en manual / bypass autorizado
+> wr 0 ajuste_ma bypass
+? lo que mide tu multimetro \('medido <mA>'\)
+? LAZO: bypass confirmado
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+? \(medicion: tu multimetro, con 'medido <mA>'\)
+> medido 4.0
+? no estoy esperando una lectura del multimetro
+> sim tiempo paso 3000
+? dir 0 en 4\.000 mA fijos: escribe lo que marca tu multimetro con 'medido <mA>'
+> sim api GET /api/write
+? "espera_lectura":true,"punto_ma":4\.000
+> medido 40
+? la lectura va en mA \(de 0 a 30\)
+> sim medir
+?set m patron: I=([0-9.]+) mA
+> medido ${m}
+? lectura del multimetro: 4\.0[0-9]+ mA
+> sim tiempo paso 3000
+> sim medir
+?set m patron: I=([0-9.]+) mA
+> medido ${m}
+> sim tiempo paso 3000
+? fijando 20 mA
+> sim medir
+?set m patron: I=([0-9.]+) mA
+> sim api POST /api/write/medido {"ma":${m}}
+? \[api\] 200
+> sim tiempo paso 3000
+> sim medir
+?set m patron: I=([0-9.]+) mA
+> medido ${m}
+> sim tiempo paso 3000
+? verificando 4 mA
+> sim medir
+?set m patron: I=([0-9.]+) mA
+> medido ${m}
+> sim tiempo paso 3000
+? Ajuste 4-20 mA OK
+? Salio de corriente fija
+> sim equipos
+! FIJA
+
+== con el multimetro, interrumpida esperando la lectura ('salir'): sale de corriente fija
+> wr 0 ajuste_ma bypass
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 3000
+? escribe lo que marca tu multimetro
+> sim equipos
+? FIJA 4\.000 mA
+> salir
+? se interrumpe el ajuste: pedido por el usuario; sale de corriente fija
+> sim tiempo paso 3000
+? fuera de corriente fija \(fin del ajuste\)
+? Ajuste 4-20 mA NO terminado: no se pudo medir la corriente del lazo \(pedido por el usuario\)\. Salio de corriente fija
+> sim equipos
+! FIJA
+
+== modo experto: direccion de sondeo (cmd 6), reset (cmd 42) y comandos crudos
+> sim escenario banco_hart7
+> sim dip escritura on
+> power on
+> sim tiempo paso 500
+> scan
+> sim espera
+> info
+> sim espera
+> wr 0 direccion 5
+? comando de alto riesgo o desconocido: activa el modo experto \(CLI: agrega 'experto' al final; pagina: activa el modo experto\)
+> wr 0 direccion 5 experto
+? direccion de sondeo 0 \(salida 4-20 mA activa\) -> direccion de sondeo 5 \(multidrop: salida fija en 4 mA
+? MODO EXPERTO
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 2000
+? cmd 6: OK \(eco correcto\)\. Antes: direccion de sondeo 0 .*Releido: direccion de sondeo 5 \(coincide\)\. Ahora contesta en la direccion 5
+> sim equipos
+? dir 5 TAG 'PT-101'.*salida 4\.0
+> sim api GET /api/scan
+? "dir":5,
+! "equipos":\[\{"dir":0,
+> wr 5 direccion 0 experto
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 2000
+? Ahora contesta en la direccion 0
+> wr 0 corriente 12
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1500
+> wr 0 reset
+? activa el modo experto
+> wr 0 reset experto
+? -> reinicio del equipo \(cmd 42\)
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 1000
+? fuera de corriente fija \(el equipo se reinicio \(cmd 42\)\)
+> sim tiempo paso 4000
+? cmd 42: OK.*Releido: el equipo responde \(cmd 0\)
+> sim equipos
+! FIJA
+> wr 0 crudo 130 01 0A
+? activa el modo experto
+> wr 0 crudo 1 experto
+? el cmd 1 es una lectura: no se manda como escritura
+> wr 0 crudo 40 00000000 experto
+? el cmd 40 lo arma el firmware: usa el campo 'corriente o prueba_lazo
+> wr 0 crudo 130 0A1 experto
+? los datos en hex van de 2 en 2
+> wr 0 crudo 130 01 0A experto
+? lo que tenga el equipo \(el firmware no sabe que hace el cmd 130\) -> cmd 130 con 2 bytes: 01 0A
+?set t confirmar ([0-9]+)
+> confirmar ${t}
+> sim tiempo paso 2000
+? cmd 130: NO se escribio: rc 64: .*Releido: estado del equipo 0x
+> sim api GET /api/sniff?since=0
+? STX\(maestro->equipo\)[^"]* cmd=130 bc=2

@@ -41,6 +41,7 @@
 #include "../firmware/hart_diy/src/app/cli.h"
 #include "../firmware/hart_diy/src/app/line_log.h"
 #include "../firmware/hart_diy/src/app/write_service.h"
+#include "../tests/thread_worker.h"
 #include <filesystem>
 #include "canal_hart.h"
 #include "phy_analogica.h"
@@ -68,7 +69,9 @@ struct Firmware {
         api(app, buf.data(), buf.size()) {
     svc.set_frame_log(&tramas);
     api.set_logs(&mensajes, &tramas);
+    writer.attach_worker(trabajador);
   }
+  ThreadWorker trabajador;   // antes que writer: WriteService lo deja terminar al destruirse
   app::MessageLog mensajes;
   app::FrameLog tramas;
   app::LogConsole con_log;
@@ -299,7 +302,12 @@ private:
     }
     Nodos n = resolver(e_);
     bool alimentado = n.i_carga_ma > 1.0;
-    for (auto& eq : equipos_) eq->alimentado = alimentado;
+    for (auto& eq : equipos_) {
+      // Al quedarse sin energía el transmisor se apaga: al volver arranca con su salida
+      // normal (la corriente fija del cmd 40 no sobrevive a un apagado)
+      if (eq->alimentado && !alimentado) { eq->dev.fixed = false; eq->dev.fixed_level = 0; }
+      eq->alimentado = alimentado;
+    }
     if (ana_) {   // impedancia vista por el transmisor y ganancia TXA->bornes (resultados.txt)
       if (e_.falla == Falla::CORTO) ana_->fijar_lazo(1.0, 0.01);
       else if (n.k1) ana_->fijar_lazo(290, 0.443);
@@ -343,9 +351,11 @@ private:
     for (size_t i = 0; i < equipos_.size(); i++) {
       const EquipoBus& q = *equipos_[i];
       const Device& d = q.dev;
-      con.printf("[sim] equipo %u: dir %u TAG '%s' HART %u ID %06X  PV=%.3f  salida %.3f mA%s%s%s%s%s%s  "
+      char fija[32] = "";
+      if (d.fixed) std::snprintf(fija, sizeof fija, "  FIJA %.3f mA", d.fixed_level);
+      con.printf("[sim] equipo %u: dir %u TAG '%s' HART %u ID %06X  PV=%.3f  salida %.3f mA%s%s%s%s%s%s%s  "
                  "peticiones %u respuestas %u bursts %u escrituras %d\n",
-                 (unsigned)(i + 1), d.poll, d.tag, d.hart_rev, (unsigned)d.dev_id, d.pv_now(), d.actual_ma(),
+                 (unsigned)(i + 1), d.poll, d.tag, d.hart_rev, (unsigned)d.dev_id, d.pv_now(), d.actual_ma(), fija,
                  q.alimentado ? "" : "  SIN ALIMENTACION", q.burst ? "  burst" : "", q.sin_respuesta ? "  sin_respuesta" : "",
                  d.write_protect ? "  protegido" : "", d.locked ? "  bloqueo" : "", d.forced_ma >= 0 ? "  (forzada)" : "",
                  q.peticiones, q.respuestas, q.bursts, d.writes_seen);

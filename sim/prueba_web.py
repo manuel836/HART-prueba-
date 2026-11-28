@@ -170,6 +170,24 @@ def main():
         check(res.get("ok") and res.get("eco_ok") and res.get("verificado") and res.get("releido") == "TAG 'PT-102'",
               f"escrito, eco correcto y releido: {res.get('releido')}")
 
+        print("== corriente fija (S5b): la barra de la pagina y la salida por sendBeacon (text/plain)")
+        st, _, j = pedir_json("POST", "/api/write/prepare", {"dir": 0, "campo": "corriente", "valor": "12"})
+        tok = int((j.get("pendiente") or {}).get("token", 0))
+        st, _, j = pedir_json("POST", "/api/write/commit", {"token": tok})
+        check(st == 202, f"corriente 12 mA -> {st}")
+        r = esperar(lambda: (lambda j: j if j["escritura"]["fija"] else None)(pedir_json("GET", "/api/state")[2]), 10)
+        f = (r or {}).get("escritura", {}).get("fija") or {}
+        check(f.get("ma") == 12 and f.get("tag") == "PT-102", f"/api/state: en corriente fija {f.get('ma')} mA")
+        rq = urllib.request.Request(BASE + "/api/write/salir", data=b'{"motivo":"se oculto o cerro la pagina"}',
+                                    method="POST")
+        rq.add_header("Content-Type", "text/plain;charset=UTF-8")   # así lo manda navigator.sendBeacon()
+        with urllib.request.urlopen(rq, timeout=5) as resp:
+            check(resp.status == 200, f"POST /api/write/salir (text/plain) -> {resp.status}")
+        r = esperar(lambda: (lambda j: j if not j["escritura"]["fija"] else None)(pedir_json("GET", "/api/state")[2]), 10)
+        check(r is not None, "salio de corriente fija")
+        _, _, b = pedir("GET", "/api/log?fmt=txt")
+        check(b"fuera de corriente fija (se oculto o cerro la pagina)" in b, "la bitacora dice por que salio")
+
         print("== errores y vuelta a LAZO")
         st, h, _ = pedir("DELETE", "/api/state")
         check(st == 405 and h.get("Allow") == "GET", f"DELETE /api/state -> {st} Allow: {h.get('Allow')}")
