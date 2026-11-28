@@ -34,6 +34,10 @@
 #define HART_ADC_FS_HZ        38400   // tasa del ADC continuo (ESP32 clásico: mínimo 20 kHz)
 #define HART_RX_DECIM         4       // 38400/4 = 9600 Hz internos (8 muestras por bit)
 #define HART_DAC_FS_HZ        38400   // tasa de actualización del DAC en TX (32 muestras por bit)
+// El ESP32 clásico puede entregar las muestras del ADC por el I2S intercambiadas de dos en
+// dos (1, 0, 3, 2...). Al demodulador no le importa (probado en tests/test_drivers.cpp), pero
+// 'cap' debe salir en orden: verificar en H1 con 'tone 1200' + 'cap 1' + analyze_capture.py.
+#define HART_ADC_SWAP_PAIRS   0
 
 // Umbrales de portadora en "amplitud pico, cuentas ADC" (ver docs/hardware.md, calibración).
 // Con la ganancia del front-end (~2.66) y ~0.806 mV/cuenta: cuentas ≈ 1.65 × mVpp en el lazo.
@@ -69,7 +73,7 @@
 #define HART_LIVE_LEASE_MS    3000
 #define HART_LIVE_CMD3_MS     4000
 #define HART_LIVE_CMD2_MS     8000
-#define HART_DIY_APP_VERSION  "0.5.1 (S5b)"   // la aplicación (src/app): fase del plan
+#define HART_DIY_APP_VERSION  "0.6.0 (S6)"   // la aplicación (src/app): fase del plan
 
 // ---------------------------------------------------------------- WiFi (S6)
 // Punto de acceso de la placa. Son los valores de FÁBRICA: cámbialos con
