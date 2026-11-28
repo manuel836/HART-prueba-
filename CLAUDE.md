@@ -134,12 +134,15 @@ docs/simulacion.md         la placa virtual: interfaces, modelos, escenarios, pr
 docs/guia_fisica.md        compras y orden de armado (Ruta B)
 firmware/hart_diy/         sketch de Arduino (abrir hart_diy.ino en Arduino IDE)
   config.h                 pines y constantes (fuente única)
-  hart_diy.ino             hoy: prueba de humo del núcleo; en S6 arma la misma App que sim/
+  hart_diy.ino             (S6) arma la misma App que sim/ sobre src/esp32/ (en la PC: solo la autoprueba)
   src/hal/                 (S1) interfaces de hardware: HartPhy, MeasIO, BoardIO, Clock, KvStore, Console,
                            Worker (S5b: corre run_current_trim/run_loop_check a pasos con la App)
   src/app/                 (S1–S5) aplicación portable: HartMaster, Cli, Api, página web, Settings, App,
                            WriteService (S5: el único camino de escritura; usa check_write + WriteSession;
                            write_ops.cpp: corriente fija con el vigilante, prueba de lazo, ajuste, experto)
+  src/esp32/               (S6) adaptadores del ESP32 (solo arduino-cli): board, kv_nvs, meas_ads1115,
+                           hart_phy_esp32 (ADC continuo core 1, GPTimer+ISR IRAM -> DAC), worker_freertos,
+                           web_esp32, firmware_esp32 (tareas y núcleos; comando 'esp'); docs/firmware_esp32.md
   src/hart/                NÚCLEO PORTABLE Y VERIFICADO (no depende de Arduino)
     hart_fsk_tx.* / hart_fsk_rx.*   módem FSK (TX entero apto para ISR / RX correladores)
     hart_link.*            tramas: armado, parser, direcciones
@@ -150,7 +153,9 @@ firmware/hart_diy/         sketch de Arduino (abrir hart_diy.ino en Arduino IDE)
     hart_write_guard.*     candados, sesión de 2 pasos, vigilante de corriente fija
     hart_trim.*            ajuste asistido 4-20 mA (40/45/46) y prueba de lazo
     loop_power.*           modos LAZO/ALIMENTAR con enclavamiento; escalas del ADS1115
-tests/                     pruebas en PC (make test): 150 del núcleo + app_tests + master_tests + api_tests + sketch_check
+    adc_type1.* / ads1115.*  (S6) lo portable de los drivers: bloques TYPE1 del DMA, tasa real, registros
+tests/                     pruebas en PC (make test): 150 del núcleo + app_tests + master_tests + api_tests + drv_tests
+                           (S6: test_drivers.cpp) + sketch_check + app_macro_check
   fakes_hal.h, fake_bus.h  dobles de src/hal/ y PHY HART falsa (los comparten las pruebas de la app)
   thread_worker.h          hal::Worker en la PC (hilo a turnos; también lo usa sim/)
   sim_channel.h            canal simulado: lazo + front-end + ADC del ESP32

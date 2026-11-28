@@ -70,8 +70,8 @@ bool ModemTools::start_capture(uint32_t ms) {
   float fs = phy_.adc_rate_hz();
   uint32_t n = (uint32_t)(fs * (float)ms / 1000.0f + 0.5f);
   if (!phy_.start_capture(n)) {
-    con_.write("[modem] esta PHY no entrega muestras del ADC (placa virtual en modo bytes): usa un escenario "
-               "analogico\n");
+    con_.write("[modem] esta PHY no entrega muestras del ADC (placa virtual en modo bytes: usa un escenario "
+               "analogico; ESP32: el ADC no arranco o falta memoria, prueba 'cap 1' y mira 'esp')\n");
     return false;
   }
   cap_active_ = true;
@@ -91,7 +91,8 @@ bool ModemTools::start_tone(uint16_t hz, uint32_t ms) {
   }
   if (phy_.carrier()) { con_.write("[modem] hay portadora en el lazo: no se transmite el tono\n"); return false; }
   if (!phy_.start_tone(hz, ms)) {
-    con_.write("[modem] esta PHY no genera tonos (placa virtual en modo bytes): usa un escenario analogico\n");
+    con_.write("[modem] esta PHY no genera tonos (placa virtual en modo bytes): usa un escenario analogico; "
+               "ESP32: el TX no arranco, mira 'esp'\n");
     return false;
   }
   tone_active_ = true;

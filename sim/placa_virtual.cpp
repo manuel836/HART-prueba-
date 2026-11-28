@@ -223,7 +223,7 @@ public:
     fw_->app.attach_modem(fw_->modem);
     fw_->app.attach_writer(fw_->writer);
     fw_->app.begin();
-    fw_->app.cli().add("sim", "sim ...", "comandos de la placa virtual (sim help)", cmd_sim_, this);
+    fw_->app.commands().add("sim", "sim ...", "comandos de la placa virtual (sim help)", cmd_sim_, this);
   }
 
   void avanzar(uint32_t ms) {
@@ -240,7 +240,7 @@ public:
   }
 
   void ejecutar(const std::string& linea) {
-    fw_->app.cli().exec(linea.c_str());
+    fw_->app.commands().exec(linea.c_str());
     // Cambios que destruyen la App: se aplican cuando la CLI ya terminó
     if (!pendiente_escenario_.empty()) {
       std::string n;

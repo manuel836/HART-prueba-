@@ -58,7 +58,7 @@ public:
   void attach_writer(WriteService& writer);
   void tick();                     // llamar seguido (cada 1–5 ms)
 
-  Cli& cli() { return cli_; }
+  Cli& commands() { return cli_; }   // (no "cli()": en Arduino-ESP32 cli() es una macro)
   const Meas& meas() const { return meas_; }
   const hart::LoopPower& loop() const { return loop_; }
   bool write_switch_on() const { return wsw_.on(); }
