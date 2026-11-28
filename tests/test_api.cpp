@@ -689,7 +689,7 @@ static void test_level_and_log_api() {
   r.run(1100);
   CHECK(has(r.call("GET", "/api/level").body, "\"cd_on_mvpp\":121") && has(r.out.out, "umbrales ON 200 / OFF 180"));
   // bitácora: 70 líneas -> páginas de 40
-  for (int i = 0; i < 70; i++) r.app.cli().exec("meas");
+  for (int i = 0; i < 70; i++) r.app.commands().exec("meas");
   uint32_t first = r.mensajes.oldest();
   char q[48];
   std::snprintf(q, sizeof q, "/api/log?since=%u", (unsigned)(first - 1));
@@ -711,7 +711,7 @@ static void test_level_and_log_api() {
   vacia.mensajes.clear();
   CHECK(vacia.call("GET", "/api/log?fmt=txt").status == 404);
   Rig chico(true, 4096);            // con un búfer chico se omiten las viejas y se dice
-  for (int i = 0; i < 60; i++) chico.app.cli().exec("meas");
+  for (int i = 0; i < 60; i++) chico.app.commands().exec("meas");
   Rig::R tc = chico.call("GET", "/api/log?fmt=txt");
   CHECK(tc.status == 200 && has(tc.body, "lineas viejas: no caben") && tc.body.size() < 4096);
 }

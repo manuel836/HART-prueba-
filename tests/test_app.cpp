@@ -25,7 +25,7 @@ struct Rig {
   app::App app;
   explicit Rig(const app::AppConfig& c = app::default_app_config()) : app(board, ads, clock, kv, con, c) { ads.board = &board; }
   void run(uint32_t ms) { for (uint32_t k = 0; k < ms; k++) { clock.t++; app.tick(); } }
-  void cmd(const char* s) { con.out.clear(); app.cli().exec(s); }
+  void cmd(const char* s) { con.out.clear(); app.commands().exec(s); }
 };
 
 // ---------------------------------------------------------------- pruebas
@@ -261,7 +261,7 @@ static void test_cal() {
   r.con.out.clear();
   otra.begin();
   CHECK(r.con.has("Calibracion de mA/V: guardada") && std::fabs(otra.meas().cal().ma_gain - 1.0f) > 0.005f);
-  otra.cli().exec("cal borrar");
+  otra.commands().exec("cal borrar");
   CHECK(std::fabs(otra.meas().cal().ma_gain - 1.0f) < 1e-6f);
 }
 
@@ -343,7 +343,7 @@ static void test_settings_s4() {
   r.con.out.clear();
   otra.begin();
   CHECK(r.con.has("ajustes guardados: tx_amp 55") && otra.settings().primary && otra.settings().tx_amp == 55);
-  otra.cli().exec("set fabrica");
+  otra.commands().exec("set fabrica");
   CHECK(otra.settings().tx_amp == HART_DAC_AMPLITUDE && !otra.settings().primary && otra.settings().default_pass());
   r.con.out.clear();
   app::App tercera(r.board, r.ads, r.clock, r.kv, r.con);
@@ -407,7 +407,7 @@ static void test_cli() {
   CHECK(!app::parse_float("4x", f) && !app::parse_float("", f));
   // feed(): arma la línea letra por letra
   r.con.out.clear();
-  for (const char* p = "meas\r\n"; *p; p++) r.app.cli().feed(*p);
+  for (const char* p = "meas\r\n"; *p; p++) r.app.commands().feed(*p);
   CHECK(r.con.has("modo=LAZO"));
 }
 

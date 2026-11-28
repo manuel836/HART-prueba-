@@ -49,6 +49,35 @@
 #define lowByte(w) ((uint8_t)((w) & 0xff))
 #define highByte(w) ((uint8_t)((w) >> (8)))
 #define F(s) (s)
+// Macros "con paréntesis" del core real (Arduino.h, portmacro.h, esp32-hal-log.h), con la
+// MISMA forma: chocan con métodos del mismo nombre (App::cli() se expandía a
+// portDISABLE_INTERRUPTS() = "do { ... } while (0)" en el ESP32 y no compilaba)
+#define portENABLE_INTERRUPTS() do { } while (0)
+#define portDISABLE_INTERRUPTS() do { } while (0)
+#define sei() portENABLE_INTERRUPTS()
+#define cli() portDISABLE_INTERRUPTS()
+#define interrupts() sei()
+#define noInterrupts() cli()
+inline uint16_t makeWord(uint16_t w) { return w; }
+inline uint16_t makeWord(uint8_t h, uint8_t l) { return (uint16_t)((h << 8) | l); }
+#define word(...) makeWord(__VA_ARGS__)
+#define bitRead(value, b) (((value) >> (b)) & 0x01)
+#define bitSet(value, b) ((value) |= (1UL << (b)))
+#define bitClear(value, b) ((value) &= ~(1UL << (b)))
+#define bitToggle(value, b) ((value) ^= (1UL << (b)))
+#define bitWrite(value, b, v) ((v) ? bitSet(value, b) : bitClear(value, b))
+#define _min(a, b) ((a) < (b) ? (a) : (b))
+#define _max(a, b) ((a) > (b) ? (a) : (b))
+#define _abs(x) ((x) > 0 ? (x) : -(x))
+#define _round(x) ((x) >= 0 ? (long)((x) + 0.5) : (long)((x) - 0.5))
+#define _BV(b) (1UL << (b))
+inline int log_printf(const char*, ...) { return 0; }
+#define log_v(format, ...) log_printf(format, ##__VA_ARGS__)
+#define log_d(format, ...) log_printf(format, ##__VA_ARGS__)
+#define log_i(format, ...) log_printf(format, ##__VA_ARGS__)
+#define log_w(format, ...) log_printf(format, ##__VA_ARGS__)
+#define log_e(format, ...) log_printf(format, ##__VA_ARGS__)
+#define log_n(format, ...) log_printf(format, ##__VA_ARGS__)
 // binary.h (muestra)
 #define B0 0
 #define B1 1
